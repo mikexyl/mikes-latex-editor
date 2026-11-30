@@ -64,8 +64,10 @@ export function compileFile(
 // Fallbacks for the review markup (`changes` package syntax), so documents with tracked changes
 // compile without that package and without editing the preamble. They're injected before the
 // document is read and only take effect if nothing else defined these commands by
-// \begin{document}; a document that loads `changes` gets the real package. The PDF shows the
-// proposed text: additions in blue, deletions and comments hidden. Note macros (the project's,
+// \begin{document}; a document that loads `changes` gets the real package. The PDF shows both
+// sides of each suggestion, like `changes` does: additions in blue, deletions in red and struck
+// through (with ulem's \sout, loaded at the end of the preamble unless the document already has
+// ulem or `changes`), comments hidden. Note macros (the project's,
 // \revnote by default, and \note from earlier versions) print \revnote{XL}{text} as a red
 // [XL: text], unless the document or a package defines them; \revnote[paper text]{XL}{text}, a note
 // about a selection, prints the paper text as usual first. Outlines, \revoutline{XL}{text}, print
@@ -73,10 +75,15 @@ export function compileFile(
 // print the paper text as usual, then a purple [Question (XL): question].
 const noteFallback = (name: string) =>
   `  \\providecommand\\${name}[3][]{#1\\ifdefined\\textcolor\\textcolor{red}{[#2: #3]}\\else[#2: #3]\\fi}%\n`;
-const reviewFallbacks = (note: string) => String.raw`\AtBeginDocument{%
+const reviewFallbacks = (note: string) => String.raw`\makeatletter
+\ifdefined\AddToHook\AddToHook{begindocument/before}{%
+  \ifdefined\deleted\else\@ifpackageloaded{ulem}{}{\IfFileExists{ulem.sty}{\RequirePackage[normalem]{ulem}}{}}\fi}\fi
+\makeatother
+\AtBeginDocument{%
   \providecommand\added[2][]{\ifdefined\textcolor\textcolor{blue}{#2}\else #2\fi}%
-  \providecommand\deleted[2][]{}%
-  \providecommand\replaced[3][]{\ifdefined\textcolor\textcolor{blue}{#2}\else #2\fi}%
+  \providecommand\latexeditordel[1]{\ifdefined\textcolor\textcolor{red}{\ifdefined\sout\sout{#1}\else #1\fi}\else\ifdefined\sout\sout{#1}\else #1\fi\fi}%
+  \providecommand\deleted[2][]{\latexeditordel{#2}}%
+  \providecommand\replaced[3][]{\ifdefined\textcolor\textcolor{blue}{#2}\else #2\fi\latexeditordel{#3}}%
   \providecommand\highlight[2][]{#2}%
   \providecommand\comment[2][]{}%
   \providecommand\revoutline[2]{\ifdefined\textcolor\textcolor{blue}{[To write (#1): #2]}\else[To write (#1): #2]\fi}%
