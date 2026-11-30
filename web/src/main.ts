@@ -40,6 +40,8 @@ type OpenFile = {
   saving: Promise<void>;
   /** Document position at the top of the view when the file was last left (restored later). */
   scroll?: number;
+  /** Why the last save failed, until one succeeds. */
+  saveError?: string;
 };
 
 let project: Project;
@@ -228,10 +230,16 @@ function save(f: OpenFile, opts: { force?: boolean } = {}): Promise<void> {
       const { mtime } = await api.write(f.path, doc.toString(), opts.force ? undefined : f.mtime);
       f.mtime = mtime;
       f.savedDoc = doc;
+      f.saveError = undefined;
       if (conflictPath === f.path) hideConflict();
     } catch (e) {
-      if (e instanceof ConflictError) showConflict(f);
-      else setStatus(`Save failed: ${(e as Error).message}`, true);
+      if (e instanceof ConflictError) {
+        f.saveError = 'it was changed on disk; choose Reload from disk or Keep my version in the bar at the top';
+        showConflict(f);
+      } else {
+        f.saveError = (e as Error).message;
+        setStatus(`Save failed: ${f.path}: ${f.saveError}`, true);
+      }
       throw e;
     } finally {
       renderDirty();
@@ -297,7 +305,11 @@ async function reloadFromDisk() {
     'OK: discard them and reload everything from disk.\nCancel: keep them, reload the other files only.');
   let changed = 0;
   for (const f of open.values()) {
-    if (isDirty(f) && !discard) continue;
+    if (isDirty(f) && !discard) {
+      // Kept edits on a file that also changed on disk can't be saved over it: say so now.
+      try { if ((await api.read(f.path)).mtime !== f.mtime) showConflict(f); } catch { /* deleted: saving recreates it */ }
+      continue;
+    }
     try {
       const { content, mtime } = await api.read(f.path);
       f.mtime = mtime;
@@ -847,7 +859,9 @@ async function saveAllAndCompile() {
   setStatus('Saving…');
   try {
     if (!(await saveAll())) {
-      setStatus('Not compiled: some files could not be saved.', true);
+      const failed = [...open.values()].filter(isDirty);
+      const why = (f: OpenFile) => `${f.path}${f.saveError ? ` (${f.saveError})` : ''}`;
+      setStatus(`Not compiled: couldn't save ${failed.map(why).join(', ')}.`, true);
       return;
     }
     setStatus('Compiling…');
@@ -1591,6 +1605,11 @@ setFilesHidden(filesHidden);
 // ---------- startup ----------
 
 window.addEventListener('focus', () => { void refreshFromDisk(); void loadGitLog(); });
+// The desktop app asks this before closing the window: save everything, and say what's still unsaved.
+(window as unknown as { mikesBeforeClose: () => Promise<string[]> }).mikesBeforeClose = async () => {
+  await saveAll();
+  return [...open.values()].filter(isDirty).map((f) => `${f.path}${f.saveError ? ` (${f.saveError})` : ''}`);
+};
 window.addEventListener('beforeunload', (e) => {
   if ([...open.values()].some(isDirty)) {
     void saveAll();

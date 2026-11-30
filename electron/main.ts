@@ -175,7 +175,13 @@ function createWindow(origin: string, query = '') {
   if (!front && b.maximized) win.maximize();
   windows.add(win);
   win.once('ready-to-show', () => win.show());
-  win.on('close', () => saveBounds(win));
+  win.on('close', (e) => {
+    saveBounds(win);
+    if (closeChecked.has(win)) return;
+    // Save first. A window with edits that can't be saved asks, instead of refusing to close.
+    e.preventDefault();
+    void confirmClose(win);
+  });
   win.on('closed', () => { windows.delete(win); });
 
   // Links to the web open in the user's browser; the window itself never leaves the editor.
@@ -187,6 +193,43 @@ function createWindow(origin: string, query = '') {
     if (!target.startsWith(origin)) { e.preventDefault(); if (/^https?:/.test(target)) void shell.openExternal(target); }
   });
   void win.loadURL(query ? `${origin}/?${query}` : origin);
+}
+
+/** Windows that may close now: their edits were saved, or the user chose to close anyway. */
+const closeChecked = new WeakSet<BrowserWindow>();
+const closing = new WeakSet<BrowserWindow>();
+
+async function confirmClose(win: BrowserWindow) {
+  if (closing.has(win)) return; // already saving for a close
+  closing.add(win);
+  try {
+    const timeout = new Promise<null>((r) => setTimeout(() => r(null), 8000));
+    const unsaved = await Promise.race([
+      win.webContents.executeJavaScript('window.mikesBeforeClose ? window.mikesBeforeClose() : []', true)
+        .catch(() => null) as Promise<string[] | null>,
+      timeout,
+    ]);
+    if (win.isDestroyed()) return;
+    if (unsaved && unsaved.length === 0) {
+      closeChecked.add(win);
+      win.close();
+      return;
+    }
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'warning',
+      buttons: ['Keep Window Open', 'Close Without Saving'],
+      defaultId: 0,
+      cancelId: 0,
+      message: unsaved ? 'Some edits could not be saved.' : 'The editor did not answer, so your edits may not be saved.',
+      detail: unsaved ? unsaved.join('\n') : 'Close anyway?',
+    });
+    if (response === 1 && !win.isDestroyed()) {
+      closeChecked.add(win);
+      win.destroy(); // skips the page's own unsaved-edits check
+    }
+  } finally {
+    closing.delete(win);
+  }
 }
 
 /** A new window: on `project` (already opened on the server), else showing the project picker. */
