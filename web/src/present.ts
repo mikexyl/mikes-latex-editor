@@ -8,17 +8,24 @@
 // \setbeameroption{show notes on second screen=right} have pages twice as wide, slide on the left
 // and beamer's notes page on the right: the audience then sees the left half and the presenter view
 // shows the right half instead.
+//
+// Videos in the slides (\movie, or a link to a video file) play in place: see present-media.ts.
 import * as pdfjs from 'pdfjs-dist';
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist';
 import { desktop } from './desktop.ts';
 import { framesWithNotes, noteHtml, pageFrames, type Frame } from './beamer-notes.ts';
+import { MediaLayer, mediaOn, type MediaItem, type Movie, type Play } from './present-media.ts';
 
 pdfjs.GlobalWorkerOptions.workerSrc = '/vendor/pdf.worker.min.mjs';
 
 type Role = 'audience' | 'presenter';
 type Screen = 'normal' | 'black' | 'white';
 /** What both windows share. The timer is `elapsed` ms plus the time since `runningSince`, if running. */
-type State = { page: number; screen: Screen; elapsed: number; runningSince: number | null };
+type State = {
+  page: number; screen: Screen; elapsed: number; runningSince: number | null;
+  /** Playback of the current slide's videos, by MediaItem key; absent ones haven't started. */
+  media: Record<string, Play>;
+};
 type Message =
   | { type: 'state'; state: State; seq: number }
   | { type: 'hello' }
@@ -29,12 +36,14 @@ const params = new URLSearchParams(location.search);
 const main = params.get('main') ?? '';
 const root = params.get('root') ?? '';
 let role: Role = params.get('role') === 'presenter' ? 'presenter' : 'audience';
+/** The window opened for the audience makes the sound (even when switched to the presenter view). */
+const sound = params.get('role') !== 'presenter';
 const t0 = Number(params.get('t0')) || Date.now();
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const app = $('app');
 
-let state: State = { page: Math.max(1, Number(params.get('page')) || 1), screen: 'normal', elapsed: 0, runningSince: t0 };
+let state: State = { page: Math.max(1, Number(params.get('page')) || 1), screen: 'normal', elapsed: 0, runningSince: t0, media: {} };
 /** Orders state messages, so a late one never undoes a newer change. Higher wins; ties go by time. */
 let seq = 0;
 
@@ -60,6 +69,11 @@ async function loadDoc() {
   count = next.numPages;
   pages.clear();
   thumbs = null;
+  movies = await fetch(`/api/pdf/media?${query({ main })}`).then((r) => (r.ok ? r.json() : { movies: {} }))
+    .then((j: { movies: Record<string, Movie> }) => j.movies).catch(() => ({}));
+  mediaCache.clear();
+  media.clear();
+  drawnKey = '';
   state.page = Math.min(state.page, count);
   document.title = `${main.replace(/^.*\//, '').replace(/\.tex$/, '')} · Presentation`;
   void old?.destroy();
@@ -118,6 +132,7 @@ async function draw(slot: HTMLElement, n: number, part: Part): Promise<boolean> 
   run.task = null;
   slot.querySelector('canvas')?.remove();
   slot.prepend(canvas);
+  if (slot === $('stage') && part === 'slide') void placeMedia(n, canvas, base.height, scale);
   return true;
 }
 
@@ -131,13 +146,19 @@ function render() {
   // The presenter still sees the slide when the audience's screen is blanked, dimmed.
   cover.hidden = state.screen === 'normal';
   cover.className = `cover ${state.screen}`;
+  media.sync(state.media);
   if (!doc) return;
-  void draw($('stage'), state.page, 'slide');
+  // Redraw only when the slide, the window's size or the view changed (not on every timer tick).
+  const box = $('stage').getBoundingClientRect();
+  const key = `${state.page}|${box.width}x${box.height}|${role}`;
+  const redraw = key !== drawnKey;
+  drawnKey = key;
+  if (redraw) void draw($('stage'), state.page, 'slide');
   if (role !== 'presenter') return;
   const last = state.page >= count;
   $('next-end').hidden = !last;
-  void draw($('next'), last ? 0 : state.page + 1, 'slide');
-  void showNotes(state.page);
+  if (redraw) void draw($('next'), last ? 0 : state.page + 1, 'slide');
+  if (redraw) void showNotes(state.page);
   // Not beamer's page labels (the frame numbers): they lag a page behind at each new frame.
   $('where').textContent = `Page ${state.page} of ${count}`;
   $('black-btn').classList.toggle('on', state.screen !== 'normal');
@@ -206,6 +227,89 @@ function setNotesSize(px: number) {
 }
 setNotesSize(notesSize);
 
+// ---------- videos ----------
+
+let movies: Record<string, Movie> = {};
+const mediaCache = new Map<number, Promise<MediaItem[]>>();
+let drawnKey = '';
+
+/** A media file named in the PDF as a URL: relative to the main file's folder, inside the project. */
+function mediaSrc(file: string): string | null {
+  if (/^https?:\/\//i.test(file)) return file;
+  let path = file;
+  let base = main.includes('/') ? main.slice(0, main.lastIndexOf('/')) : '';
+  if (path.startsWith('/')) {
+    if (!root || !path.startsWith(`${root.replace(/\/$/, '')}/`)) return null;
+    path = path.slice(root.replace(/\/$/, '').length + 1);
+    base = '';
+  }
+  return `/api/asset?${query({ path, base })}`;
+}
+
+function mediaFor(n: number): Promise<MediaItem[]> {
+  let m = mediaCache.get(n);
+  if (!m) {
+    m = doc && n >= 1 && n <= count ? page(n).then((p) => mediaOn(p, movies, mediaSrc)).catch(() => []) : Promise.resolve([]);
+    mediaCache.set(n, m);
+  }
+  return m;
+}
+
+async function placeMedia(n: number, canvas: HTMLCanvasElement, pageHeight: number, scale: number) {
+  const items = await mediaFor(n);
+  if (n !== state.page || !canvas.isConnected) return;
+  media.show(n, items, canvas, pageHeight, scale);
+  media.sync(state.media);
+}
+
+const media = new MediaLayer($('stage'), {
+  toggle: (key) => toggleMedia(key),
+  seek: (key, time) => {
+    const cur = state.media[key];
+    update({ media: { ...state.media, [key]: { playing: cur?.playing ?? false, time, at: Date.now() } } });
+  },
+}, () => sound);
+setInterval(() => media.sync(state.media), 250);
+
+function toggleMedia(key: string) {
+  const here = media.timeOf(key);
+  const cur = state.media[key];
+  const now = Date.now();
+  const playing = !!cur && here !== null && here.playing;
+  update({
+    media: {
+      ...state.media,
+      [key]: playing
+        ? { playing: false, time: here.time, at: now }
+        : { playing: true, time: here && !here.ended ? here.time : 0, at: now },
+    },
+  });
+}
+
+/** Start the videos of page `n` that play by themselves (autostart). */
+async function autostart(n: number) {
+  const items = (await mediaFor(n)).filter((i) => i.autostart && !state.media[i.key]);
+  if (!items.length || state.page !== n) return;
+  const now = Date.now();
+  update({ media: { ...state.media, ...Object.fromEntries(items.map((i) => [i.key, { playing: true, time: 0, at: now }])) } });
+}
+
+/** "Next" on a slide with a video that hasn't been started plays it first (like PowerPoint). */
+async function startPendingVideo(): Promise<boolean> {
+  const items = await mediaFor(state.page);
+  const pending = items.find((i) => i.src && !state.media[i.key] && !media.failed(i.key));
+  if (!pending) return false;
+  update({ media: { ...state.media, [pending.key]: { playing: true, time: 0, at: Date.now() } } });
+  return true;
+}
+
+/** K: play or pause the video playing now, else the slide's first. */
+async function toggleCurrentVideo() {
+  const items = await mediaFor(state.page);
+  const target = items.find((i) => state.media[i.key]?.playing) ?? items[0];
+  if (target) toggleMedia(target.key);
+}
+
 // ---------- shared state ----------
 
 function update(change: Partial<State>) {
@@ -234,9 +338,17 @@ channel.onmessage = (e: MessageEvent<Message>) => {
 const go = (n: number) => {
   if (!count) return;
   const page = Math.min(count, Math.max(1, n));
-  if (page !== state.page || state.screen !== 'normal') update({ page, screen: 'normal' });
+  if (page === state.page && state.screen === 'normal') return;
+  const moved = page !== state.page;
+  update(moved ? { page, screen: 'normal', media: {} } : { screen: 'normal' });
+  if (moved) void autostart(page);
 };
-const next = () => go(state.page + 1);
+let nextBusy = false;
+const next = () => {
+  if (nextBusy) return;
+  nextBusy = true;
+  void startPendingVideo().then((started) => { if (!started) go(state.page + 1); }).finally(() => { nextBusy = false; });
+};
 const prev = () => go(state.page - 1);
 const toggleScreen = (s: Screen) => update({ screen: state.screen === s ? 'normal' : s });
 
@@ -265,6 +377,8 @@ async function swap() {
 function setRole(r: Role) {
   role = r;
   clearSlot($('stage'));
+  media.clear();
+  drawnKey = '';
   render();
 }
 // Electron moves a window to the other role when the displays change (see electron/main.ts).
@@ -361,6 +475,7 @@ window.addEventListener('keydown', (e) => {
     case 't': case 'T': toggleTimer(); break;
     case '+': case '=': setNotesSize(notesSize * 1.15); break;
     case '-': case '_': setNotesSize(notesSize / 1.15); break;
+    case 'k': case 'K': void toggleCurrentVideo(); break;
     case 'f': case 'F':
       if (document.fullscreenElement) void document.exitFullscreen();
       else void document.documentElement.requestFullscreen().catch(() => {});
@@ -400,6 +515,7 @@ let resizeFrame = 0;
 window.addEventListener('resize', () => {
   cancelAnimationFrame(resizeFrame);
   resizeFrame = requestAnimationFrame(() => {
+    drawnKey = '';
     render();
     if (thumbs) { thumbs = null; if (!$('grid').hidden) showGrid(true); }
   });
@@ -415,5 +531,8 @@ function message(text: string) {
 render();
 void loadNotes();
 loadDoc()
-  .then(() => channel.postMessage({ type: 'hello' } satisfies Message)) // join a presentation already running
+  .then(() => {
+    channel.postMessage({ type: 'hello' } satisfies Message); // join a presentation already running
+    if (sound) void autostart(state.page); // the first slide's own videos (once, from one window)
+  })
   .catch((e) => message(`Couldn't open the PDF: ${(e as Error).message}. Compile the document first.`));

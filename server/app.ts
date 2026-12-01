@@ -4,6 +4,7 @@
 import express from 'express';
 import http from 'node:http';
 import { renderTikz } from './tikz.ts';
+import { pdfMovies } from './pdf-media.ts';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import fs from 'node:fs/promises';
@@ -226,6 +227,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     res.sendFile(pdf, { dotfiles: 'allow' });
   }));
 
+  // The PDF's movies (beamer's \movie), by annotation id, for the presentation to play.
+  app.get('/api/pdf/media', wrap(async (req, res) => {
+    const root = rootOf(res);
+    resolveInRoot(root, req.query.main);
+    const pdf = pdfPathFor(root, String(req.query.main));
+    if (!existsSync(pdf)) throw new HttpError(404, 'no PDF yet');
+    res.json({ movies: await pdfMovies(pdf) });
+  }));
+
   // A figure referenced from LaTeX, e.g. \includegraphics{figs/plot}. Like LaTeX, paths are relative
   // to the main file's folder (`base`), and the usual extensions are tried when none is given.
   const GRAPHICS_EXT = ['.pdf', '.png', '.jpg', '.jpeg', '.gif', '.svg'];
@@ -335,7 +345,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   const server = http.createServer(app);
   if (opts.production) {
-    app.use(express.static(path.join(opts.appDir, 'dist')));
+    // The pages always revalidate: after an update they name new (hashed) scripts.
+    app.use(express.static(path.join(opts.appDir, 'dist'), {
+      setHeaders: (res, file) => { if (file.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache'); },
+    }));
   } else {
     const { createServer } = await import('vite');
     const vite = await createServer({

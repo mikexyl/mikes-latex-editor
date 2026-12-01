@@ -100,6 +100,13 @@ main file (`paper.tex` → `paper.pdf`).
   it and S switches to the presenter view. Keys: → / Space / Page Down next, ← / Page Up back, a
   number + Enter to go there, G all slides, B black screen, + / − notes size, Esc end; a clicker
   works in either window. Recompiling updates the open presentation.
+- **Videos in slides** play in place during a presentation, like PowerPoint: beamer's `\movie`
+  (`multimedia` package; its `autostart`, `loop` and `poster` options are followed) or a link to
+  a video file, such as `\href{run:clip.mp4}{\includegraphics{poster}}`. Next (→, Space, a
+  clicker) starts a slide's video before moving on, clicking a video plays or pauses it, K
+  plays or pauses the current one, and the presenter view shows its progress bar for seeking. The
+  presenter view mirrors the audience's screen, muted, so only the projector side plays sound. Use
+  MP4 (H.264) or WebM files inside the project folder; paths are relative to the main file.
 - **Search all files** (sidebar *Search*, Ctrl+Shift+F / ⌘⇧F): every `.tex`, `.bib` and `.md`
   file, including unsaved edits, with match case, whole word, regular expressions and *Replace all*.
 - **Contents** (sidebar): the document's sections across `\input` files, numbered as in the PDF;
