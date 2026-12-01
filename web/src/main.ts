@@ -871,6 +871,7 @@ async function saveAllAndCompile() {
     const showedDiff = compareRev && result.pdf ? await showDiffPdf() : false;
     if (showedDiff) { /* diff PDF is shown */ }
     else if (result.pdf) await showNormalPdf();
+    if (result.pdf) presentChannel.postMessage({ type: 'reload', root: project.root, main });
     else pdf.clear('No PDF was produced. See the problems below.');
     const errors = result.problems.filter((p) => p.level === 'error').length;
     const warnings = result.problems.length - errors;
@@ -1368,6 +1369,7 @@ $('zoom-in').onclick = () => pdf.zoomIn();
   const count = $('pdf-page-count');
   pdf.onPageChange = (page, pages) => {
     nav.hidden = pages === 0;
+    $('present-btn').hidden = pages === 0;
     count.textContent = ` / ${pages}`;
     input.style.width = `${String(pages).length + 1.2}ch`;
     if (document.activeElement !== input) input.value = String(page);
@@ -1390,6 +1392,27 @@ $('zoom-in').onclick = () => pdf.zoomIn();
   input.addEventListener('blur', () => { input.value = String(pdf.currentPage); });
 }
 $('zoom-out').onclick = () => pdf.zoomOut();
+
+// ---------- presenting the PDF as slides (see present.ts) ----------
+
+/** Tells the presentation windows to reload the PDF after a compile. */
+const presentChannel = new BroadcastChannel('mikes-present');
+
+function present(fromCurrent: boolean) {
+  if (!main || !project || !pdf.pageCount) return;
+  const page = fromCurrent ? pdf.currentPage : 1;
+  if (desktop?.present) { void desktop.present({ main, root: project.root, page }); return; }
+  // In a browser: two windows; drag the slides to the projector and press F there for full screen.
+  const q = new URLSearchParams({ main, root: project.root, page: String(page), t0: String(Date.now()) });
+  window.open(`/present.html?${q}&role=presenter`, 'mikes-presenter', 'popup,width=1200,height=800');
+  window.open(`/present.html?${q}&role=audience`, 'mikes-audience', 'popup,width=1024,height=768');
+}
+$('present-btn').onclick = (e) => present(e.shiftKey);
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'F5' || e.ctrlKey || e.metaKey || e.altKey) return;
+  e.preventDefault(); // not "reload the page"
+  present(e.shiftKey);
+});
 $('zoom-fit').onclick = () => pdf.fit();
 
 // ---------- source / visual mode ----------

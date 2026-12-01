@@ -91,6 +91,15 @@ main file (`paper.tex` → `paper.pdf`).
   (hover it to read the reference), or a link to a section, figure, table or equation; web links
   open in your browser. **← Back** (or Alt+←) returns to where you were. With `hyperref` the
   PDF's own links are used; without it, numbered citations are found in the text.
+- **Present slides** (▶ Present in the PDF header, F5 from the start, Shift+F5 from the page in
+  view): the slides go full screen on the second display (a projector), and a presenter view on
+  the editor's display shows the current and next slide, your notes, a timer and the clock. Notes
+  are each frame's `\note{…}`s, read from the source, so no beamer options are needed (decks
+  built with `show notes on second screen=right` show beamer's notes page instead). **⇄ Swap
+  displays** (S) swaps the two screens and is remembered; with a single display the slides fill
+  it and S switches to the presenter view. Keys: → / Space / Page Down next, ← / Page Up back, a
+  number + Enter to go there, G all slides, B black screen, + / − notes size, Esc end; a clicker
+  works in either window. Recompiling updates the open presentation.
 - **Search all files** (sidebar *Search*, Ctrl+Shift+F / ⌘⇧F): every `.tex`, `.bib` and `.md`
   file, including unsaved edits, with match case, whole word, regular expressions and *Replace all*.
 - **Contents** (sidebar): the document's sections across `\input` files, numbered as in the PDF;

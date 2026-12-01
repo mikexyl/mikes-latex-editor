@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Presentation · Mike's</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/src/present.css" />
+  </head>
+  <body>
+    <!-- The audience sees only #stage. The presenter view adds the next slide, notes and controls. -->
+    <div id="app" class="audience">
+      <div class="slot" id="stage"><div class="cover" id="cover" hidden></div></div>
+      <aside class="side">
+        <div class="side-label">Next</div>
+        <div class="slot" id="next"><div class="end-note" id="next-end" hidden>End of presentation</div></div>
+        <div class="side-label notes-head">
+          <span>Notes</span><span class="spacer"></span>
+          <button id="font-down" title="Smaller notes (−)">A−</button><button id="font-up" title="Larger notes (+)">A+</button>
+        </div>
+        <div class="notes-box">
+          <div class="slot" id="notes" hidden></div>
+          <div class="notes-text" id="notes-text" hidden></div>
+          <div class="no-notes" id="no-notes">No notes for this slide.<br /><small>Write them in the frame with <code>\note{…}</code>; they show here, not to the audience.</small></div>
+        </div>
+      </aside>
+      <footer class="bar">
+        <button id="timer" class="timer" title="Time since the start. Click to pause or resume. Double-click to reset (R)">0:00</button>
+        <span id="clock" class="clock"></span>
+        <span class="spacer"></span>
+        <span id="where" class="where"></span>
+        <span id="goto" class="goto" hidden></span>
+        <span class="spacer"></span>
+        <button id="prev-btn" title="Previous (←, Page Up)">‹</button>
+        <button id="next-btn" title="Next (→, Space, Page Down)">›</button>
+        <button id="black-btn" title="Black screen for the audience (B or .)">Black</button>
+        <button id="grid-btn" title="All slides (G)">All slides</button>
+        <button id="swap-btn" title="Swap which display shows the slides and which the presenter view. On a single display: switch between the slides and this view (S)">⇄ Swap displays</button>
+        <button id="end-btn" class="end" title="End the presentation (Esc)">End</button>
+      </footer>
+      <div class="grid" id="grid" hidden></div>
+      <div class="message" id="message" hidden></div>
+    </div>
+    <script type="module" src="/src/present.ts"></script>
+  </body>
+</html>

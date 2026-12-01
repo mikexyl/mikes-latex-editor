@@ -7,6 +7,10 @@ type Desktop = {
   openFolder?(path: string): Promise<string>;
   /** Missing in desktop apps older than multi-window support. */
   newWindow?(project?: string): Promise<void>;
+  /** Missing in desktop apps older than presenting. */
+  present?(opts: { main: string; root: string; page: number }): Promise<void>;
+  presentEnd?(): Promise<void>;
+  presentSwap?(): Promise<boolean>;
 };
 
 export const desktop: Desktop | null = (window as unknown as { desktop?: Desktop }).desktop ?? null;

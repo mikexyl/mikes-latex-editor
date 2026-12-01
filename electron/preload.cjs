@@ -11,4 +11,10 @@ contextBridge.exposeInMainWorld('desktop', {
   openFolder: (p) => ipcRenderer.invoke('open-folder', p),
   /** Open another editor window, on `project` (opened on the server first) or the project picker. */
   newWindow: (project) => ipcRenderer.invoke('new-window', project),
+  /** Present `main`'s PDF: slides on another display, presenter view on this one. */
+  present: (opts) => ipcRenderer.invoke('present-start', opts),
+  /** End the presentation (closes its windows). */
+  presentEnd: () => ipcRenderer.invoke('present-end'),
+  /** Swap the presentation's displays; resolves to false when there's only one window. */
+  presentSwap: () => ipcRenderer.invoke('present-swap'),
 });

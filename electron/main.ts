@@ -1,6 +1,6 @@
 // The desktop app: runs the editor's back end inside this process and shows the UI in a window.
 // Built with esbuild into build/electron/main.mjs (npm run electron:build).
-import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, screen, session, shell } from 'electron';
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -263,8 +263,147 @@ ipcMain.handle('open-folder', async (_e, p: unknown) => {
   return shell.openPath(p); // '' on success, else the error
 });
 
+// ---- presenting: the slides full screen on another display, the presenter view on this one ----
+
+type Presentation = {
+  query: string;
+  audience: BrowserWindow;
+  presenter: BrowserWindow | null;
+  editor: BrowserWindow | null;
+  /** The editor's display, where the presenter view goes (unless swapped). */
+  home: number;
+  swapped: boolean;
+};
+let presentation: Presentation | null = null;
+/** Whether the user swapped the displays last time (slides on the editor's display): kept for next time. */
+const presentFile = path.join(userData, 'present.json');
+function savedSwap(): boolean {
+  try { return JSON.parse(fs.readFileSync(presentFile, 'utf8')).swapped === true; } catch { return false; }
+}
+function saveSwap(swapped: boolean) {
+  try { fs.writeFileSync(presentFile, JSON.stringify({ swapped })); } catch { /* not important */ }
+}
+/** Presentation windows closed by us (a display went away), not by the user ending it. */
+const closedByLayout = new WeakSet<BrowserWindow>();
+
+/** A window of size that fits on `display`, not full screen: where windows start before placing. */
+function windowedOn(display: Electron.Display): Electron.Rectangle {
+  const { x, y, width, height } = display.workArea;
+  return { x: x + 40, y: y + 40, width: Math.max(400, Math.min(1200, width - 80)), height: Math.max(300, Math.min(800, height - 80)) };
+}
+
+/** Move `win` to `display`: full screen (the slides) or maximized (the presenter view). */
+async function place(win: BrowserWindow, display: Electron.Display, fullscreen: boolean) {
+  if (win.isDestroyed()) return;
+  if (win.isFullScreen()) {
+    // Leaving full screen is asynchronous (the window manager animates it); moving before it's done
+    // leaves the window where it was.
+    const left = new Promise<void>((r) => { win.once('leave-full-screen', () => r()); setTimeout(r, 1000); });
+    win.setFullScreen(false);
+    await left;
+  }
+  if (win.isDestroyed()) return;
+  if (win.isMaximized()) win.unmaximize();
+  win.setBounds(windowedOn(display));
+  if (fullscreen) win.setFullScreen(true);
+  else win.maximize();
+}
+
+function presentWindow(role: 'audience' | 'presenter', query: string, display: Electron.Display): BrowserWindow {
+  const win = new BrowserWindow({
+    ...windowedOn(display),
+    title: role === 'presenter' ? "Presenter View · Mike's" : "Presentation · Mike's",
+    icon: process.platform === 'linux' ? windowIcon : undefined,
+    show: false,
+    backgroundColor: role === 'presenter' ? '#18191b' : '#000000',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(appDir, 'electron', 'preload.cjs'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+    },
+  });
+  win.setMenuBarVisibility(false);
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.once('ready-to-show', () => {
+    win.show();
+    void place(win, display, role === 'audience');
+    if (role === 'audience') win.focus(); // the clicker's keys go to the slides
+  });
+  win.on('closed', () => {
+    const p = presentation;
+    if (!p) return;
+    if (p.presenter === win) p.presenter = null;
+    if (!closedByLayout.has(win)) endPresentation(); // the user closed one: end it all
+  });
+  void win.loadURL(`${server!.url}/present.html?${query}&role=${role}`);
+  return win;
+}
+
+/** Put the presentation's windows on the displays there are now. */
+function layoutPresentation() {
+  const p = presentation;
+  if (!p || p.audience.isDestroyed()) return;
+  const displays = screen.getAllDisplays();
+  const home = displays.find((d) => d.id === p.home) ?? screen.getPrimaryDisplay();
+  p.home = home.id;
+  const other = displays.find((d) => d.id !== home.id);
+  if (!other) {
+    // A single display: the slides only (S switches that window to the presenter view).
+    if (p.presenter) { closedByLayout.add(p.presenter); p.presenter.destroy(); p.presenter = null; }
+    void place(p.audience, home, true);
+    return;
+  }
+  const [slides, notes] = p.swapped ? [home, other] : [other, home];
+  void place(p.audience, slides, true);
+  if (p.presenter) void place(p.presenter, notes, false);
+  else p.presenter = presentWindow('presenter', p.query, notes);
+  // It may have been switched to the presenter view while it was alone.
+  p.audience.webContents.executeJavaScript('window.presentSetRole && window.presentSetRole("audience")').catch(() => {});
+}
+
+function endPresentation() {
+  const p = presentation;
+  if (!p) return;
+  presentation = null;
+  for (const w of [p.audience, p.presenter]) if (w && !w.isDestroyed()) w.destroy();
+  if (p.editor && !p.editor.isDestroyed()) p.editor.focus();
+}
+
+ipcMain.handle('present-start', (e, opts: unknown) => {
+  const o = (opts ?? {}) as { main?: unknown; root?: unknown; page?: unknown };
+  if (!server || typeof o.main !== 'string' || typeof o.root !== 'string') return;
+  endPresentation();
+  const editor = BrowserWindow.fromWebContents(e.sender);
+  const home = editor ? screen.getDisplayMatching(editor.getBounds()) : screen.getPrimaryDisplay();
+  const other = screen.getAllDisplays().find((d) => d.id !== home.id);
+  const query = new URLSearchParams({
+    main: o.main, root: o.root, page: String(Number(o.page) || 1), t0: String(Date.now()),
+  }).toString();
+  const swapped = savedSwap();
+  presentation = { query, editor, home: home.id, swapped, audience: null!, presenter: null };
+  const [slides, notes] = !other ? [home, null] : swapped ? [home, other] : [other, home];
+  presentation.audience = presentWindow('audience', query, slides);
+  if (notes) presentation.presenter = presentWindow('presenter', query, notes);
+});
+
+ipcMain.handle('present-end', () => endPresentation());
+
+ipcMain.handle('present-swap', () => {
+  if (!presentation?.presenter) return false;
+  presentation.swapped = !presentation.swapped;
+  saveSwap(presentation.swapped);
+  layoutPresentation();
+  return true;
+});
+
 app.whenReady().then(async () => {
   registerAppImageLauncher();
+  // A projector plugged in or out while presenting: move the windows to suit.
+  screen.on('display-added', () => layoutPresentation());
+  screen.on('display-removed', () => layoutPresentation());
   // Under the app's data folder: the writable layer for packages installed from the app.
   await configureTex({ base: texBase(), userDir: path.join(userData, 'tex') });
   const token = crypto.randomBytes(24).toString('hex');
