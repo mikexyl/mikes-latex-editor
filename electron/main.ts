@@ -24,6 +24,10 @@ function userNamespacesRestricted(): boolean {
   catch { return false; }
 }
 
+// The presenter view gets a live copy of the Rerun viewer in the slides' window over WebRTC
+// (web/src/present-rerun.ts). Let that work over loopback too: a laptop at a talk may have no network.
+app.commandLine.appendSwitch('allow-loopback-in-peer-connection');
+
 // Development runs keep their data apart from the installed app's.
 if (!app.isPackaged) app.setName("Mike's Dev");
 // The app was first released as "LaTeX Editor": carry its data (recent projects, installed TeX
@@ -390,6 +394,17 @@ ipcMain.handle('present-start', (e, opts: unknown) => {
 });
 
 ipcMain.handle('present-end', () => endPresentation());
+
+// The presenter view works the Rerun viewer in the slides' window: its mouse and keys arrive there
+// as real input (synthetic DOM events wouldn't do). Only a presentation window, into itself.
+const INPUT_TYPES = new Set(['mouseDown', 'mouseUp', 'mouseMove', 'mouseWheel', 'keyDown', 'keyUp', 'char']);
+ipcMain.handle('present-input', (e, ev: unknown) => {
+  const p = presentation;
+  if (!p || ![p.audience, p.presenter].some((w) => w && !w.isDestroyed() && w.webContents === e.sender)) return;
+  const input = ev as { type?: unknown };
+  if (!input || typeof input.type !== 'string' || !INPUT_TYPES.has(input.type)) return;
+  e.sender.sendInputEvent(input as Electron.MouseInputEvent | Electron.MouseWheelInputEvent | Electron.KeyboardInputEvent);
+});
 
 ipcMain.handle('present-swap', () => {
   if (!presentation?.presenter) return false;

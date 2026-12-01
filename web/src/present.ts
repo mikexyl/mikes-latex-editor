@@ -10,11 +10,14 @@
 // shows the right half instead.
 //
 // Videos in the slides (\movie, or a link to a video file) play in place: see present-media.ts.
+// Rerun recordings linked from a slide (\href{run:demo.rrd}{...}) open in a live Rerun viewer
+// there: see present-rerun.ts.
 import * as pdfjs from 'pdfjs-dist';
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist';
 import { desktop } from './desktop.ts';
 import { framesWithNotes, noteHtml, pageFrames, type Frame } from './beamer-notes.ts';
 import { MediaLayer, mediaOn, type MediaItem, type Movie, type Play } from './present-media.ts';
+import { RerunLayer, rerunOn, type RerunItem } from './present-rerun.ts';
 
 pdfjs.GlobalWorkerOptions.workerSrc = '/vendor/pdf.worker.min.mjs';
 
@@ -73,11 +76,14 @@ async function loadDoc() {
     .then((j: { movies: Record<string, Movie> }) => j.movies).catch(() => ({}));
   mediaCache.clear();
   media.clear();
+  rerunCache.clear();
+  rerun.hide();
   drawnKey = '';
   state.page = Math.min(state.page, count);
   document.title = `${main.replace(/^.*\//, '').replace(/\.tex$/, '')} · Presentation`;
   void old?.destroy();
   render();
+  void warmUp();
 }
 
 // ---------- drawing pages ----------
@@ -130,13 +136,13 @@ async function draw(slot: HTMLElement, n: number, part: Part): Promise<boolean> 
   try { await task.promise; } catch { return false; }
   if (token !== run.token) return false;
   run.task = null;
-  slot.querySelector('canvas')?.remove();
+  slot.querySelector(':scope > canvas')?.remove();
   slot.prepend(canvas);
   if (slot === $('stage') && part === 'slide') void placeMedia(n, canvas, base.height, scale);
   return true;
 }
 
-function clearSlot(slot: HTMLElement) { slot.querySelector('canvas')?.remove(); }
+function clearSlot(slot: HTMLElement) { slot.querySelector(':scope > canvas')?.remove(); }
 
 // ---------- what each window shows ----------
 
@@ -256,11 +262,48 @@ function mediaFor(n: number): Promise<MediaItem[]> {
 }
 
 async function placeMedia(n: number, canvas: HTMLCanvasElement, pageHeight: number, scale: number) {
-  const items = await mediaFor(n);
+  const [items, recordings] = await Promise.all([mediaFor(n), rerunFor(n)]);
   if (n !== state.page || !canvas.isConnected) return;
   media.show(n, items, canvas, pageHeight, scale);
   media.sync(state.media);
+  rerun.show(recordings, canvas, pageHeight, scale);
+  if (n < count) void rerunFor(n + 1).then((next) => rerun.preload(next[0]));
 }
+
+// ---------- Rerun recordings ----------
+
+const rerunCache = new Map<number, Promise<RerunItem[]>>();
+function rerunFor(n: number): Promise<RerunItem[]> {
+  let r = rerunCache.get(n);
+  if (!r) {
+    r = doc && n >= 1 && n <= count ? page(n).then((p) => rerunOn(p, rerunSrc)).catch(() => []) : Promise.resolve([]);
+    rerunCache.set(n, r);
+  }
+  return r;
+}
+
+/** A recording's URL; the file name goes last, so the viewer sees a URL ending in ".rrd". */
+function rerunSrc(file: string): string | null {
+  const src = mediaSrc(file);
+  if (!src?.startsWith('/api/asset?')) return src;
+  const q = new URLSearchParams(src.slice('/api/asset?'.length));
+  const path = q.get('path')!;
+  q.delete('path');
+  q.set('path', path);
+  return `/api/asset?${q}`;
+}
+
+/** If the deck has recordings, start the viewer and load the first one now: it takes a while. */
+async function warmUp() {
+  if (!sound) return;
+  const loaded = doc;
+  for (let n = 1; n <= count && doc === loaded; n++) {
+    const items = await rerunFor(n);
+    if (items.length) { rerun.preload(items[0]); return; }
+  }
+}
+
+const rerun = new RerunLayer($('stage'), sound, desktop?.presentInput ? (ev) => desktop!.presentInput!(ev) : null);
 
 const media = new MediaLayer($('stage'), {
   toggle: (key) => toggleMedia(key),
@@ -378,6 +421,7 @@ function setRole(r: Role) {
   role = r;
   clearSlot($('stage'));
   media.clear();
+  rerun.hide();
   drawnKey = '';
   render();
 }
@@ -450,7 +494,9 @@ function showTyped() {
   $('goto').textContent = `Go to page ${typed}`;
 }
 
+window.addEventListener('keyup', (e) => { rerun.takesKey(e); });
 window.addEventListener('keydown', (e) => {
+  if (rerun.takesKey(e)) return; // the Rerun viewer has the keyboard
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const gridOpen = !$('grid').hidden;
   if (/^[0-9]$/.test(e.key)) { typed = (typed + e.key).slice(-4); showTyped(); return; }
@@ -487,7 +533,11 @@ window.addEventListener('keydown', (e) => {
   e.preventDefault();
 });
 
-$('stage').addEventListener('click', () => next());
+$('stage').addEventListener('click', () => {
+  // A click beside the Rerun viewer first gives the keys back to the slides.
+  if (rerun.active) rerun.setActive(false);
+  else next();
+});
 $('stage').addEventListener('contextmenu', (e) => { e.preventDefault(); prev(); });
 $('next').addEventListener('click', () => next());
 $('prev-btn').onclick = prev;

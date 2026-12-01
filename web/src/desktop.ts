@@ -11,6 +11,8 @@ type Desktop = {
   present?(opts: { main: string; root: string; page: number }): Promise<void>;
   presentEnd?(): Promise<void>;
   presentSwap?(): Promise<boolean>;
+  /** Inject input into this presentation window (webContents.sendInputEvent), for the Rerun viewer. */
+  presentInput?(ev: Record<string, unknown> & { type: string }): Promise<void>;
 };
 
 export const desktop: Desktop | null = (window as unknown as { desktop?: Desktop }).desktop ?? null;

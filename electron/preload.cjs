@@ -17,4 +17,6 @@ contextBridge.exposeInMainWorld('desktop', {
   presentEnd: () => ipcRenderer.invoke('present-end'),
   /** Swap the presentation's displays; resolves to false when there's only one window. */
   presentSwap: () => ipcRenderer.invoke('present-swap'),
+  /** Inject mouse or key input into this presentation window (the presenter working the Rerun viewer). */
+  presentInput: (ev) => ipcRenderer.invoke('present-input', ev),
 });

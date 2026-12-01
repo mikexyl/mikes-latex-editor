@@ -107,6 +107,18 @@ main file (`paper.tex` → `paper.pdf`).
   plays or pauses the current one, and the presenter view shows its progress bar for seeking. The
   presenter view mirrors the audience's screen, muted, so only the projector side plays sound. Use
   MP4 (H.264) or WebM files inside the project folder; paths are relative to the main file.
+- **[Rerun](https://rerun.io) recordings in slides** run live in a presentation: link a recording
+  from the slide, `\href{run:demo.rrd}{\includegraphics{demo-poster}}`, and the Rerun viewer
+  opens in the link's box (the poster shows until it has loaded). It works like Rerun itself:
+  rotate and zoom 3D views, scrub the timeline, Space plays or pauses. The presenter view shows a
+  live copy that works the real viewer, so you can drive it from your own screen. Click the copy
+  to use it; keys then go to Rerun until Esc or a click beside it, while Page Up / Page Down
+  (a clicker) still change slides. Options go after a `?`: `panels=time,blueprint,selection,top`
+  shows those panels (default: the playback bar only), `panels=all` the whole viewer, and
+  `play` / `pause` set playback, e.g. `run:demo.rrd?panels=time&pause`. A live stream works too:
+  `\href{rerun+http://127.0.0.1:9876/proxy}{…}`. The viewer is Rerun 0.44 and reads recordings
+  from Rerun 0.23 on. The deck's first recording loads at the start, and each next slide's one
+  slide ahead. Very large recordings may not fit: a web viewer has 4 GB of memory at most.
 - **Search all files** (sidebar *Search*, Ctrl+Shift+F / ⌘⇧F): every `.tex`, `.bib` and `.md`
   file, including unsaved edits, with match case, whole word, regular expressions and *Replace all*.
 - **Contents** (sidebar): the document's sections across `\input` files, numbered as in the PDF;
