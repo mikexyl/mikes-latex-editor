@@ -3,6 +3,7 @@ import type { EditorState, Text, TransactionSpec } from '@codemirror/state';
 import { ensureSyntaxTree } from '@codemirror/language';
 import { initProjectPicker, openProjectPicker } from './projects.ts';
 import { desktop } from './desktop.ts';
+import { diffSaveName } from './diff-name.ts';
 import { initSettings } from './settings.ts';
 import { initTex, installProviding, texStatus } from './tex.ts';
 import { initVersion } from './version.ts';
@@ -1083,6 +1084,9 @@ $('find-in-pdf').onclick = () => void findInPdf();
 
 let compareRev: string | null = null;
 let latexdiffAvailable: boolean | null = null; // unknown until the first try
+let diffPdfRev: string | null = null; // the commit the last built diff PDF is against
+let diffPdfProblem: string | null = null; // why the last diff PDF build failed
+let diffBuilding = false;
 let commits: { hash: string; short: string; date: string; subject: string }[] = [];
 
 async function loadGitLog() {
@@ -1138,34 +1142,101 @@ function renderCompareBanner(newFile: boolean) {
 
 /** Build and show the latexdiff PDF; false if it isn't available or failed. */
 async function showDiffPdf(): Promise<boolean> {
-  if (!compareRev || !main || latexdiffAvailable === false) return false;
+  if (!compareRev || !main) return false;
+  if (latexdiffAvailable === false) { renderDiffSave(); return false; }
+  const rev = compareRev;
   setStatus('Building diff PDF…');
+  diffBuilding = true;
+  diffPdfRev = null;
+  renderDiffSave();
   try {
-    const r = await api.diff(main, compareRev);
+    const r = await api.diff(main, rev);
     latexdiffAvailable = r.available;
     if (r.pdf && r.available) {
       await pdf.load(api.diffPdfUrl(main));
       showingDiffPdf = true;
+      diffPdfRev = rev;
+      diffPdfProblem = null;
       $('pdf-title').textContent = 'PDF · changes';
       setStatus(`Diff PDF built in ${(r.durationMs / 1000).toFixed(1)}s`);
       return true;
     }
     const firstError = r.problems.find((p) => p.level === 'error')?.message;
+    diffPdfProblem = r.message ?? `the diff didn't compile${firstError ? `: ${firstError}` : ''}`;
     setStatus(r.message ?? `Diff PDF failed${firstError ? `: ${firstError}` : ''}`, true);
   } catch (e) {
+    diffPdfProblem = (e as Error).message;
     setStatus(`Diff PDF failed: ${(e as Error).message}`, true);
+  } finally {
+    diffBuilding = false;
+    renderDiffSave();
   }
   return false;
 }
 
+/** The "Save diff PDF" button: enabled once a diff PDF is built for this commit, else says why not. */
+function renderDiffSave(saved?: { path: string; abs: string }) {
+  const b = $<HTMLButtonElement>('compare-save');
+  const note = $('compare-saved');
+  const ready = !!compareRev && !!main && diffPdfRev === compareRev && !diffBuilding;
+  const why = latexdiffAvailable === false
+    ? "latexdiff isn't installed, so there's no diff PDF. Install it with `sudo tlmgr install latexdiff`, `brew install latexdiff` or `sudo apt install latexdiff`."
+    : diffBuilding ? 'Building the diff PDF…'
+    : diffPdfProblem ? `No diff PDF: ${diffPdfProblem}`
+    : 'Compile while comparing to build the diff PDF.';
+  b.disabled = !ready;
+  b.title = ready ? `Save the marked-up PDF next to ${main} as ${diffSaveName(main, compareRev!)}` : why;
+  note.replaceChildren();
+  note.title = '';
+  if (saved) {
+    note.append(`Saved ${saved.path}`);
+    note.title = saved.abs;
+    if (desktop) {
+      const show = document.createElement('button');
+      show.className = 'link';
+      show.textContent = desktop.platform === 'darwin' ? 'Show in Finder' : 'Show in folder';
+      show.onclick = () => { void desktop!.revealPath(saved.abs); };
+      note.append(' ', show);
+    }
+  } else if (!ready && (latexdiffAvailable === false || diffPdfProblem)) {
+    note.append(latexdiffAvailable === false ? "No diff PDF: latexdiff isn't installed" : 'No diff PDF: latexdiff failed');
+    note.title = why;
+  }
+  note.hidden = !note.childNodes.length;
+}
+
+async function saveDiff() {
+  if (!compareRev || !main || diffPdfRev !== compareRev) return;
+  const b = $<HTMLButtonElement>('compare-save');
+  b.disabled = true;
+  try {
+    const saved = await api.saveDiffPdf(main, compareRev);
+    setStatus(`Saved the diff PDF to ${saved.abs}`);
+    renderDiffSave(saved);
+    project.tree = (await api.project()).tree; // show the new file
+    renderTree();
+  } catch (e) {
+    setStatus(`Couldn't save the diff PDF: ${(e as Error).message}`, true);
+    renderDiffSave();
+  }
+}
+$('compare-save').onmousedown = (e) => e.preventDefault(); // keep the editor's focus
+$('compare-save').onclick = () => void saveDiff();
+
 async function startCompare(rev: string) {
   compareRev = rev;
+  diffPdfRev = null;
+  diffPdfProblem = null;
+  renderDiffSave();
   if (current) await applyCompareBase(current);
   if (!(await showDiffPdf()) && showingDiffPdf) await showNormalPdf();
 }
 
 async function stopCompare() {
   compareRev = null;
+  diffPdfRev = null;
+  diffPdfProblem = null;
+  renderDiffSave();
   $<HTMLSelectElement>('compare-select').value = '';
   $('compare-banner').hidden = true;
   if (view.state.field(compareField).base !== null) view.dispatch({ effects: setCompareBase.of(null) });
@@ -1702,6 +1773,8 @@ async function start() {
   select.value = main;
   select.onchange = () => {
     main = select.value;
+    diffPdfRev = null; // built for the other main file
+    renderDiffSave();
     setAssetBase(mainDir());
     renderBackToMain();
     void refreshProjectMacros();

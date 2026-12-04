@@ -11,7 +11,7 @@ import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { compile, setNoteMacro, BUILD_DIR, pdfPathFor } from './compile.ts';
-import { synctexForward, synctexBackward, synctexPages, gitLog, gitShow, buildDiff, diffPdfPath } from './tools.ts';
+import { synctexForward, synctexBackward, synctexPages, gitLog, gitShow, buildDiff, diffPdfPath, saveDiffPdf } from './tools.ts';
 import { addRecent, removeRecent, listRecent, listFolder, checkProjectDir } from './projects.ts';
 import { texRoutes } from './tex-routes.ts';
 
@@ -323,6 +323,20 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (!existsSync(pdf)) throw new HttpError(404, 'no diff PDF');
     res.setHeader('Cache-Control', 'no-store');
     res.sendFile(pdf, { dotfiles: 'allow' });
+  }));
+
+  // Save the diff PDF next to the main file, e.g. to submit with a paper revision.
+  app.post('/api/diff/save', wrap(async (req, res) => {
+    const root = rootOf(res);
+    const main = String(req.body?.main ?? '');
+    resolveInRoot(root, main);
+    try {
+      const rel = await saveDiffPdf(root, main, String(req.body?.rev ?? ''));
+      res.json({ path: rel, abs: resolveInRoot(root, rel) });
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code) throw e;
+      throw new HttpError(409, (e as Error).message);
+    }
   }));
 
   app.use('/api/tex', texRoutes());

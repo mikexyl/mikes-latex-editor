@@ -60,6 +60,9 @@ function baseBin(base: string): string | null {
   return dir ? path.join(base, 'bin', dir) : null;
 }
 
+/** The bundled TeX's binaries folder, whether or not it's the TeX in use; null if there's none. */
+export const bundledBin = () => (cfg.base ? baseBin(cfg.base) : null);
+
 const usingBundled = () => cfg.mode === 'bundled' && cfg.base !== null && cfg.userDir !== null;
 const userTree = () => path.join(cfg.userDir!, 'texmf');
 

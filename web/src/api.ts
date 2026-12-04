@@ -107,6 +107,14 @@ export const api = {
       body: JSON.stringify({ main, rev }),
     }).then(json<DiffResult>),
 
+  /** Copy the diff PDF next to the main file; the saved path, project-relative and absolute. */
+  saveDiffPdf: (main: string, rev: string) =>
+    call('/api/diff/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ main, rev }),
+    }).then(json<{ path: string; abs: string }>),
+
   diffPdfUrl: (main: string) => withRoot(`/api/diff/pdf?main=${q(main)}&t=${Date.now()}`),
 
   /** One TikZ picture compiled with `preamble` (the main file's), as PDF bytes; throws the TeX error. */

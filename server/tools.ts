@@ -4,7 +4,8 @@ import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import path from 'node:path';
-import { texEnv } from './tex.ts';
+import { texEnv, bundledBin } from './tex.ts';
+import { diffSaveName } from '../web/src/diff-name.ts';
 import { BUILD_DIR, compileFile, pdfPathFor, type CompileResult } from './compile.ts';
 
 type Run = { code: number | null; stdout: string; stderr: string };
@@ -131,7 +132,10 @@ export async function gitShow(root: string, rev: string, file: string): Promise<
 
 export async function findLatexdiff(): Promise<string | null> {
   // Apps started outside a terminal (macOS) may not have Homebrew on PATH, so try its locations too.
-  const candidates = [process.env.LATEXDIFF, 'latexdiff', '/opt/homebrew/bin/latexdiff', '/usr/local/bin/latexdiff', '/Library/TeX/texbin/latexdiff']
+  // Last, the bundled TeX's copy (a Perl script): used even when Settings picks the system TeX.
+  const bundled = bundledBin();
+  const candidates = [process.env.LATEXDIFF, 'latexdiff', '/opt/homebrew/bin/latexdiff', '/usr/local/bin/latexdiff', '/Library/TeX/texbin/latexdiff',
+    bundled && path.join(bundled, 'latexdiff')]
     .filter(Boolean) as string[];
   for (const c of candidates) {
     const r = await run(c, ['--version'], { cwd: process.cwd(), timeoutMs: 10_000 });
@@ -177,6 +181,7 @@ export async function buildDiff(root: string, main: string, rev: string): Promis
     return { ...empty, available: true, message: `latexdiff failed: ${d.stderr.trim().split('\n').slice(-3).join(' ')}` };
   }
   await fs.writeFile(diffTex, d.stdout);
+  await fs.writeFile(diffRevPath(root, main), rev); // which commit the diff PDF is against
   // Compiled in the main file's folder so \includegraphics paths resolve; BibTeX runs in the
   // output folder, so point it at the main file's folder for .bib files.
   const sep = path.delimiter;
@@ -190,3 +195,19 @@ export async function buildDiff(root: string, main: string, rev: string): Promis
 
 export const diffPdfPath = (root: string, main: string) =>
   path.join(root, BUILD_DIR, 'diff', path.dirname(main), `${path.basename(main).replace(/\.tex$/, '')}-diff.pdf`);
+const diffRevPath = (root: string, main: string) => diffPdfPath(root, main).replace(/\.pdf$/, '.rev');
+
+/**
+ * Copy the last built diff PDF next to the main file (see diffSaveName). Refuses when there is
+ * none, or when it was built against another commit than `rev`. Returns the project-relative path.
+ */
+export async function saveDiffPdf(root: string, main: string, rev: string): Promise<string> {
+  if (!REV.test(rev)) throw new Error('bad revision');
+  const pdf = diffPdfPath(root, main);
+  const builtRev = await fs.readFile(diffRevPath(root, main), 'utf8').catch(() => null);
+  if (!existsSync(pdf) || builtRev === null) throw new Error('There is no diff PDF yet: compile while comparing to build it.');
+  if (builtRev.trim() !== rev) throw new Error('The diff PDF is for another commit: compile again to rebuild it.');
+  const rel = diffSaveName(main, rev);
+  await fs.copyFile(pdf, path.join(root, rel));
+  return rel;
+}

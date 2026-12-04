@@ -548,7 +548,12 @@ ins.rv-added, del.rv-deleted { padding: 0 2px; border-radius: 2px; }
   color: var(--info-text);
 }
 .compare-banner[hidden] { display: none; }
-.compare-banner span { flex: 1; }
+.compare-banner { flex-wrap: wrap; row-gap: 2px; }
+.compare-banner #compare-text { flex: 1 1 220px; }
+.compare-saved { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40%; }
+.compare-saved[hidden] { display: none; }
+.compare-saved button.link { color: inherit; text-decoration: underline; }
+#compare-save { white-space: nowrap; }
 /* Distinct from tracked changes (green/red): blue for text added since the commit, orange for removed. */
 .df-ins { background: var(--df-ins-bg); box-shadow: inset 0 -2px 0 var(--df-ins-line); }
 .df-del {

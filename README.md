@@ -125,8 +125,10 @@ main file (`paper.tex` → `paper.pdf`).
   click one to go there.
 - **Pages while you write**: after a compile, thin "Page 5" rules mark where the PDF's pages
   begin, and a badge shows which page you're looking at ("Page 4 of 16").
-- **Compare with a git commit**: see what changed since then, plus a latexdiff PDF if
-  [latexdiff](https://ctan.org/pkg/latexdiff) is installed.
+- **Compare with a git commit**: see what changed since then, plus a marked-up
+  [latexdiff](https://ctan.org/pkg/latexdiff) PDF (the desktop app brings its own latexdiff; in
+  the browser version, install it). **Save diff PDF** writes it next to
+  the main file as `paper-diff-<commit>.pdf`, e.g. to submit with a paper revision.
 - **View figures and notes**: images, PDFs and Markdown files (rendered, with math) open right in
   the editor; **Edit** switches a Markdown file to its source, **Preview** back.
 - **Reload from disk** (↻) after git or another tool changed files; edits autosave.
