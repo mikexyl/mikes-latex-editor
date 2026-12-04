@@ -25,7 +25,7 @@ file a revision needs.
 
 ## Present Beamer slides, with live demos
 
-![Presenter view with a live Rerun recording on the slide](docs/presenting.png)
+![A Rerun recording playing live on a slide, then rotated by dragging](docs/presenting.gif)
 
 Slides on the projector, with a presenter view on your screen: notes, next slide and timer.
 
