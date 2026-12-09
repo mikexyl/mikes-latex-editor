@@ -1372,7 +1372,7 @@ function renderDirty() {
   const name = viewer.path ?? (current ? current.path + (isDirty(current) ? ' ●' : '') : 'No file open');
   $('current-file').textContent = name;
   const shown = viewer.path ?? current?.path;
-  document.title = `${shown ? shown + ' — ' : ''}${project?.name ?? "Mike's"}`;
+  document.title = `${shown ? shown + ' — ' : ''}${project?.name ?? "Mike's Quill"}`;
 }
 
 function renderProblems(result: CompileResult) {

@@ -1,6 +1,6 @@
 {
-  "name": "Mike's",
-  "short_name": "Mike's",
+  "name": "Mike's Quill",
+  "short_name": "Quill",
   "description": "Review and revise LaTeX papers with a visual editor.",
   "start_url": "/",
   "scope": "/",

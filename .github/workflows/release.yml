@@ -1,6 +1,6 @@
 # Builds the desktop app and attaches it to a GitHub Release:
 #   git tag v0.1.0 && git push origin v0.1.0
-# publishes Mikes-<version>-arm64.dmg, -x64.dmg and -x86_64.AppImage on the release page.
+# publishes Mikes-Quill-<version>-arm64.dmg, -x64.dmg and -x86_64.AppImage on the release page.
 # Run it by hand (Actions → Release → Run workflow) to build without publishing; the files are
 # then attached to the run as artifacts.
 name: Release
@@ -63,7 +63,7 @@ jobs:
       - name: Check the Mac app
         if: runner.os == 'macOS'
         run: |
-          app="release/mac-arm64/Mike's.app"
+          app="release/mac-arm64/Mike's Quill.app"
           codesign --verify --deep --strict --verbose=2 "$app"
           "$app/Contents/Resources/texlive/bin/universal-darwin/pdflatex" --version | head -1
 
@@ -95,17 +95,17 @@ jobs:
           cat > notes.md <<'EOF'
           ## Download
 
-          - **macOS (Apple Silicon):** `Mikes-*-arm64.dmg`
-          - **macOS (Intel):** `Mikes-*-x64.dmg`
-          - **Linux (x86-64):** `Mikes-*-x86_64.AppImage`
+          - **macOS (Apple Silicon):** `Mikes-Quill-*-arm64.dmg`
+          - **macOS (Intel):** `Mikes-Quill-*-x64.dmg`
+          - **Linux (x86-64):** `Mikes-Quill-*-x86_64.AppImage`
 
           The app includes its own TeX Live; nothing else needs to be installed.
 
           **macOS:** the app isn't notarized by Apple. After dragging it to Applications, run
-          `xattr -cr "/Applications/Mike's.app"` once, or right-click it and choose **Open**.
+          `xattr -cr "/Applications/Mike's Quill.app"` once, or right-click it and choose **Open**.
 
-          **Linux:** `chmod +x Mikes-*.AppImage`, then run it. Ubuntu 22.04 and later also need
+          **Linux:** `chmod +x Mikes-Quill-*.AppImage`, then run it. Ubuntu 22.04 and later also need
           `sudo apt install libfuse2`.
           EOF
-          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --title "Mike's ${TAG#v}" \
+          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --title "Mike's Quill ${TAG#v}" \
             --notes-file notes.md --generate-notes

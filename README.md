@@ -1,4 +1,4 @@
-# Mike's
+# Mike's Quill
 
 **Read, review and present your LaTeX, the way it looks in print.**
 

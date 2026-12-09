@@ -29,17 +29,18 @@ function userNamespacesRestricted(): boolean {
 app.commandLine.appendSwitch('allow-loopback-in-peer-connection');
 
 // Development runs keep their data apart from the installed app's.
-if (!app.isPackaged) app.setName("Mike's Dev");
-// The app was first released as "LaTeX Editor": carry its data (recent projects, installed TeX
-// packages, window and UI settings) over once. Electron has already created the new folder by
-// now, so move the items rather than the folder.
+if (!app.isPackaged) app.setName("Mike's Quill Dev");
+// The app was released as "LaTeX Editor", then as "Mike's": carry the newest of their data (recent
+// projects, installed TeX packages, window and UI settings) over once. Electron has already created
+// the new folder by now, so move the items rather than the folder.
 if (app.isPackaged) {
   const dataDir = app.getPath('userData');
-  const legacy = path.join(path.dirname(dataDir), 'LaTeX Editor');
-  if (fs.existsSync(legacy) && !fs.existsSync(path.join(dataDir, 'projects.json'))) {
+  const legacy = ["Mike's", 'LaTeX Editor'].map((n) => path.join(path.dirname(dataDir), n))
+    .find((d) => fs.existsSync(path.join(d, 'projects.json'))) ?? '';
+  if (legacy && !fs.existsSync(path.join(dataDir, 'projects.json'))) {
     try {
       fs.mkdirSync(dataDir, { recursive: true });
-      for (const item of ['projects.json', 'window.json', 'tex', 'Sample Project', 'Local Storage']) {
+      for (const item of ['projects.json', 'window.json', 'present.json', 'tex', 'Sample Project', 'Local Storage']) {
         const from = path.join(legacy, item);
         const to = path.join(dataDir, item);
         if (!fs.existsSync(from)) continue;
@@ -55,7 +56,7 @@ if (app.isPackaged) {
 }
 
 const appDir = app.getAppPath(); // holds dist/, examples/ and package.json
-const userData = app.getPath('userData'); // ~/Library/Application Support/Mike's, ~/.config/Mike's
+const userData = app.getPath('userData'); // ~/Library/Application Support/Mike's Quill, ~/.config/Mike's Quill
 // Recent projects etc. live with the app's data, not with the browser version's.
 process.env.LATEX_EDITOR_CONFIG = userData;
 
@@ -115,7 +116,7 @@ const windowIcon = [path.join(appDir, 'dist', 'icon-512.png'), path.join(appDir,
 
 /**
  * An AppImage installs nothing, so GNOME's dock has no launcher to match the window to (by its
- * WM_CLASS, "mikes") and shows a generic icon, which can't be pinned either. Register one under
+ * WM_CLASS, "mikes-quill") and shows a generic icon, which can't be pinned either. Register one under
  * ~/.local/share, pointing at this AppImage; rewritten when the AppImage moves.
  */
 function registerAppImageLauncher() {
@@ -123,8 +124,14 @@ function registerAppImageLauncher() {
   if (process.platform !== 'linux' || !appImage || !windowIcon) return;
   try {
     const share = process.env.XDG_DATA_HOME || path.join(app.getPath('home'), '.local', 'share');
-    const iconFile = path.join(share, 'icons', 'hicolor', '512x512', 'apps', 'mikes.png');
-    const desktopFile = path.join(share, 'applications', 'mikes.desktop');
+    const iconFile = path.join(share, 'icons', 'hicolor', '512x512', 'apps', 'mikes-quill.png');
+    const desktopFile = path.join(share, 'applications', 'mikes-quill.desktop');
+    // The launcher from when the app was called "Mike's", if it was this app's (an AppImage).
+    const oldDesktop = path.join(share, 'applications', 'mikes.desktop');
+    if (fs.existsSync(oldDesktop) && /^Exec=.*Mikes-[^/]*\.AppImage/m.test(fs.readFileSync(oldDesktop, 'utf8'))) {
+      fs.rmSync(oldDesktop, { force: true });
+      fs.rmSync(path.join(share, 'icons', 'hicolor', '512x512', 'apps', 'mikes.png'), { force: true });
+    }
     const icon = fs.readFileSync(windowIcon);
     if (!fs.existsSync(iconFile) || !fs.readFileSync(iconFile).equals(icon)) {
       fs.mkdirSync(path.dirname(iconFile), { recursive: true });
@@ -133,14 +140,14 @@ function registerAppImageLauncher() {
     const quoted = `"${appImage.replace(/(["`$\\])/g, '\\$1')}"`;
     const entry = `[Desktop Entry]
 Type=Application
-Name=Mike's
+Name=Mike's Quill
 Comment=Review and revise LaTeX papers with a visual editor
 Exec=${quoted} %U
 TryExec=${appImage}
 Icon=${iconFile}
 Terminal=false
 Categories=Office;
-StartupWMClass=mikes
+StartupWMClass=mikes-quill
 StartupNotify=true
 `;
     // The AppImage file itself: file managers don't read icons from inside executables, but GNOME's
@@ -164,7 +171,7 @@ function createWindow(origin: string, query = '') {
   const at: Bounds = fb ? { ...fb, x: fb.x + 32, y: fb.y + 32 } : b;
   const win = new BrowserWindow({
     x: at.x, y: at.y, width: at.width, height: at.height, minWidth: 700, minHeight: 450,
-    title: "Mike's",
+    title: "Mike's Quill",
     icon: process.platform === 'linux' ? windowIcon : undefined,
     show: false,
     backgroundColor: '#ffffff',
@@ -316,7 +323,7 @@ async function place(win: BrowserWindow, display: Electron.Display, fullscreen: 
 function presentWindow(role: 'audience' | 'presenter', query: string, display: Electron.Display): BrowserWindow {
   const win = new BrowserWindow({
     ...windowedOn(display),
-    title: role === 'presenter' ? "Presenter View · Mike's" : "Presentation · Mike's",
+    title: role === 'presenter' ? "Presenter View · Mike's Quill" : "Presentation · Mike's Quill",
     icon: process.platform === 'linux' ? windowIcon : undefined,
     show: false,
     backgroundColor: role === 'presenter' ? '#18191b' : '#000000',
@@ -432,7 +439,7 @@ app.whenReady().then(async () => {
       token,
     });
   } catch (e) {
-    dialog.showErrorBox("Mike's", `The editor couldn't start:\n${(e as Error).message}`);
+    dialog.showErrorBox("Mike's Quill", `The editor couldn't start:\n${(e as Error).message}`);
     app.quit();
     return;
   }

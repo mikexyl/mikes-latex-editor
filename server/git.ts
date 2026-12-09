@@ -91,7 +91,7 @@ async function excludeBuildDir(root: string) {
   const line = `${BUILD_DIR}/`;
   if (text.split('\n').some((l) => l.trim() === line || l.trim() === BUILD_DIR)) return;
   await fs.mkdir(path.dirname(file), { recursive: true });
-  await fs.writeFile(file, `${text}${text && !text.endsWith('\n') ? '\n' : ''}# Mike's build files\n${line}\n`);
+  await fs.writeFile(file, `${text}${text && !text.endsWith('\n') ? '\n' : ''}# Mike's Quill build files\n${line}\n`);
 }
 
 /** Compiled PDFs (paper.pdf next to paper.tex) not in git yet: the editor writes them on every

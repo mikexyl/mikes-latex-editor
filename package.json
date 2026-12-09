@@ -1,6 +1,6 @@
 {
   "name": "latex-editor",
-  "productName": "Mike's",
+  "productName": "Mike's Quill",
   "version": "0.1.9",
   "description": "A local LaTeX editor for reviewing and revising papers, with an Overleaf-style visual mode",
   "author": "mikexyl",
@@ -64,7 +64,7 @@
   },
   "build": {
     "appId": "io.github.mikexyl.latex-editor",
-    "productName": "Mike's",
+    "productName": "Mike's Quill",
     "directories": {
       "output": "release",
       "buildResources": "build-resources"
@@ -105,7 +105,7 @@
       ]
     },
     "dmg": {
-      "title": "Mike's ${version}"
+      "title": "Mike's Quill ${version}"
     },
     "linux": {
       "target": [
@@ -131,12 +131,12 @@
       ],
       "desktop": {
         "entry": {
-          "StartupWMClass": "mikes"
+          "StartupWMClass": "mikes-quill"
         }
       },
-      "executableName": "mikes"
+      "executableName": "mikes-quill"
     },
-    "artifactName": "Mikes-${version}-${arch}.${ext}"
+    "artifactName": "Mikes-Quill-${version}-${arch}.${ext}"
   },
-  "desktopName": "mikes.desktop"
+  "desktopName": "mikes-quill.desktop"
 }
