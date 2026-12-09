@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { patchTlmgr } from './patch-tlmgr.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -144,5 +145,7 @@ for (const p of ['texmf-dist/doc', 'texmf-dist/source', 'tlpkg/backups', 'instal
   }
 })(out);
 fs.mkdirSync(path.join(out, 'texmf-local'), { recursive: true });
+// The installed app's path has an apostrophe (Mike's Quill.app), which tlmgr can't cope with as is.
+log(`patched ${patchTlmgr(out)} tlmgr command(s) for paths with apostrophes`);
 const size = spawnSync('du', ['-sh', out], { encoding: 'utf8' }).stdout.trim();
 log(`done: ${size}`);
