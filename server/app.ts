@@ -14,6 +14,7 @@ import { compile, setNoteMacro, BUILD_DIR, pdfPathFor } from './compile.ts';
 import { synctexForward, synctexBackward, synctexPages, gitLog, gitShow, buildDiff, diffPdfPath, saveDiffPdf } from './tools.ts';
 import { addRecent, removeRecent, listRecent, listFolder, checkProjectDir } from './projects.ts';
 import { texRoutes } from './tex-routes.ts';
+import { missingFromPreamble } from './tex.ts';
 import { gitStatus, gitFetch, gitCommit, gitPull, gitPush, gitAbortMerge, gitInit } from './git.ts';
 
 export type ServerOptions = {
@@ -217,6 +218,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     resolveInRoot(root, main);
     setNoteMacro(root, req.body?.noteMacro); // so the PDF can print the editor's notes (see compile.ts)
     res.json(await compile(root, main));
+  }));
+
+  // Packages the paper's preamble names that aren't installed (bundled TeX only), to install
+  // them all at once instead of one per compile.
+  app.post('/api/missing-packages', wrap(async (req, res) => {
+    const root = rootOf(res);
+    const main = req.body?.main;
+    resolveInRoot(root, main);
+    res.json(await missingFromPreamble(root, String(main)));
   }));
 
   app.get('/api/pdf', wrap(async (req, res) => {

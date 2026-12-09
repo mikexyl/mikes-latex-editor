@@ -131,6 +131,18 @@ export async function installProviding(file: string): Promise<string> {
   return packages[0];
 }
 
+/**
+ * Install every package the paper's preamble names that isn't installed, plus the one providing
+ * `file`, in one go. Resolves to the package names installed (may be empty).
+ */
+export async function installMissingFor(main: string, file: string): Promise<string[]> {
+  const [{ packages }, providers] = await Promise.all([api.missingPackages(main), api.texProviders(file)]);
+  const all = [...new Set([...(providers.packages[0] ? [providers.packages[0]] : []), ...packages])];
+  if (!all.length) throw new Error(`No TeX Live package provides ${file}.`);
+  await api.texInstall(all);
+  return all;
+}
+
 export function initTex() {
   void refreshStatus();
   $('set-tex-manage').onclick = () => void openTexDialog();

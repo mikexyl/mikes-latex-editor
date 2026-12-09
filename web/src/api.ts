@@ -167,6 +167,7 @@ export const api = {
   texSearch: (query: string) => call(`/api/tex/search?q=${q(query)}`).then(json<{ packages: TexPackage[] }>),
   texProviders: (file: string) => call(`/api/tex/provides?file=${q(file)}`).then(json<{ packages: string[] }>),
   texInstall: (packages: string[]) => post<{ output: string }>('/api/tex/install', { packages }),
+  missingPackages: (main: string) => post<{ packages: string[]; unknown: string[] }>('/api/missing-packages', { main }),
   texRemove: (packages: string[]) => post<{ output: string }>('/api/tex/remove', { packages }),
   texUpdate: () => post<{ output: string }>('/api/tex/update', {}),
   texReset: () => post<{ ok: true }>('/api/tex/reset', {}),

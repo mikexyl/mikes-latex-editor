@@ -278,28 +278,107 @@ export async function searchPackages(query: string): Promise<TexPackage[]> {
 
 /** Packages that provide a file such as `capt-of.sty`, best match first. */
 export async function packagesProviding(file: string): Promise<string[]> {
+  return (await providersOf([file])).get(path.basename(file)) ?? [];
+}
+
+const escapeRe = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** For each file name, the packages that provide it, best match first; one repository search. */
+async function providersOf(files: string[]): Promise<Map<string, string[]>> {
   requireManaged();
-  const name = path.basename(file);
-  if (!/^[\w.+-]+$/.test(name)) throw new Error('bad file name');
-  const r = await withRepository((repo) => run('tlmgr', ['--repository', repo, 'search', '--global', '--file', `/${name}`], 120_000));
+  const names = [...new Set(files.map((f) => path.basename(f)))];
+  if (!names.every((n) => /^[\w.+-]+$/.test(n))) throw new Error('bad file name');
+  const result = new Map<string, string[]>();
+  if (!names.length) return result;
+  const pattern = names.length === 1 ? `/${names[0]}` : `/(${names.map(escapeRe).join('|')})$`;
+  const r = await withRepository((repo) => run('tlmgr', ['--repository', repo, 'search', '--global', '--file', pattern], 120_000));
   if (r.code !== 0) throw new Error(`Couldn't search the TeX Live repository: ${(r.stderr || r.stdout).trim().split('\n').pop()}`);
-  const found: { pkg: string; rank: number }[] = [];
+  // file -> package -> best rank. A file under tex/ is what LaTeX loads; copies under doc/ or
+  // source/ are examples.
+  const ranks = new Map<string, Map<string, number>>();
   let pkg: string | null = null;
-  let rank = 9;
   for (const line of r.stdout.split('\n')) {
     const head = /^(\S+):$/.exec(line);
-    if (head) {
-      if (pkg) found.push({ pkg, rank });
-      pkg = head[1]; rank = 9;
-      continue;
-    }
+    if (head) { pkg = head[1]; continue; }
     const f = line.trim();
-    if (!pkg || !f.endsWith(`/${name}`)) continue;
-    // A file under tex/ is what LaTeX loads; copies under doc/ or source/ are examples.
-    rank = Math.min(rank, f.includes('/tex/') ? 0 : f.includes('/doc/') ? 2 : 1);
+    const name = f.split('/').pop() ?? '';
+    if (!pkg || pkg.includes('.') || !names.includes(name)) continue;
+    const rank = f.includes('/tex/') ? 0 : f.includes('/doc/') ? 2 : 1;
+    const m = ranks.get(name) ?? new Map<string, number>();
+    m.set(pkg, Math.min(rank, m.get(pkg) ?? 9));
+    ranks.set(name, m);
   }
-  if (pkg) found.push({ pkg, rank });
-  return found.filter((f) => f.rank < 9 && !f.pkg.includes('.')).sort((a, b) => a.rank - b.rank).map((f) => f.pkg);
+  for (const [name, m] of ranks) result.set(name, [...m].sort((x, y) => x[1] - y[1]).map(([p]) => p));
+  return result;
+}
+
+// ---------- what a paper needs, read from its preamble ----------
+
+/** \documentclass, \usepackage and \RequirePackage files named in LaTeX source, up to \begin{document}. */
+export function preambleFiles(source: string): { files: string[]; inputs: string[] } {
+  const text = source.replace(/(^|[^\\])%.*$/gm, '$1');
+  const end = text.search(/\\begin\s*\{document\}/);
+  const pre = end >= 0 ? text.slice(0, end) : text;
+  const files: string[] = [];
+  const inputs: string[] = [];
+  const ok = (n: string) => /^[\w.+-]+$/.test(n);
+  for (const m of pre.matchAll(/\\documentclass\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}/g)) {
+    const n = m[1].trim(); if (ok(n)) files.push(`${n}.cls`);
+  }
+  for (const m of pre.matchAll(/\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}/g)) {
+    for (const raw of m[1].split(',')) { const n = raw.trim(); if (ok(n)) files.push(`${n}.sty`); }
+  }
+  for (const m of pre.matchAll(/\\(?:input|include)\s*\{([^}]*)\}/g)) inputs.push(m[1].trim());
+  return { files, inputs };
+}
+
+/** Of these file names, the ones TeX can't find (looking next to the paper too). */
+async function notFound(files: string[], cwd: string): Promise<string[]> {
+  if (!files.length) return [];
+  const r = await new Promise<Run>((resolve) => {
+    const child = spawn('kpsewhich', files, { cwd, env: texEnv() });
+    let stdout = '';
+    child.stdout.on('data', (d) => (stdout += d));
+    child.on('error', () => resolve({ code: -1, stdout, stderr: '' }));
+    child.on('close', (code) => resolve({ code, stdout, stderr: '' }));
+  });
+  const found = new Set(r.stdout.split('\n').map((l) => path.basename(l.trim())).filter(Boolean));
+  return files.filter((f) => !found.has(f));
+}
+
+/**
+ * Packages named in a paper's preamble (its main file and files it \input's before
+ * \begin{document}) that aren't installed, as TeX Live package names, plus files no package
+ * provides. Packages those need in turn only show up when compiling.
+ */
+export async function missingFromPreamble(root: string, main: string): Promise<{ packages: string[]; unknown: string[] }> {
+  requireManaged();
+  const files = new Set<string>();
+  const seen = new Set<string>();
+  const read = async (rel: string, depth: number) => {
+    const abs = path.resolve(root, rel);
+    if (depth > 4 || seen.has(abs) || !abs.startsWith(path.resolve(root) + path.sep)) return;
+    seen.add(abs);
+    let source: string;
+    try { source = await fs.readFile(abs, 'utf8'); } catch { return; }
+    const found = preambleFiles(source);
+    found.files.forEach((f) => files.add(f));
+    for (const inp of found.inputs) {
+      const name = /\.\w+$/.test(inp) ? inp : `${inp}.tex`;
+      await read(path.join(path.dirname(main), name), depth + 1);
+    }
+  };
+  await read(main, 0);
+  const missing = await notFound([...files], path.join(root, path.dirname(main)));
+  if (!missing.length) return { packages: [], unknown: [] };
+  const providers = await providersOf(missing);
+  const packages = new Set<string>();
+  const unknown: string[] = [];
+  for (const f of missing) {
+    const p = providers.get(f)?.[0];
+    if (p) packages.add(p); else unknown.push(f);
+  }
+  return { packages: [...packages], unknown };
 }
 
 const PKG_NAME = /^[\w.+-]+$/;

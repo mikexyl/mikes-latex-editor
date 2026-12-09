@@ -5,7 +5,7 @@ import { initProjectPicker, openProjectPicker } from './projects.ts';
 import { desktop } from './desktop.ts';
 import { diffSaveName } from './diff-name.ts';
 import { initSettings } from './settings.ts';
-import { initTex, installProviding, texStatus } from './tex.ts';
+import { initTex, installMissingFor, installProviding, texStatus } from './tex.ts';
 import { initVersion } from './version.ts';
 import { api, setProjectRoot, rememberWindowProject, rememberedWindowProject, ConflictError, type Project, type CompileResult, type Problem } from './api.ts';
 import { editorExtensions, createState, goToLine, setModes, supportsVisual, type Modes } from './editor.ts';
@@ -1438,6 +1438,19 @@ function missingPackageFix(file: string): HTMLElement {
       const installed: string[] = [];
       let missing: string | undefined = file;
       for (let round = 0; missing && round < 12; round++) {
+        if (round === 0 && main) {
+          // First everything the preamble names that's missing, so that's one round, not one each.
+          setStatus('Looking for missing packages in the preamble…');
+          const pkgs = await installMissingFor(main, missing).catch(() => null);
+          if (pkgs) {
+            installed.push(...pkgs);
+            setStatus(`Installed ${installed.join(', ')}. Compiling…`);
+            const result = await saveAllAndCompile();
+            const next = result?.problems.find((p) => p.missingFile)?.missingFile;
+            missing = next && next !== missing ? next : undefined;
+            continue;
+          }
+        }
         setStatus(`Installing the package that provides ${missing}…`);
         installed.push(await installProviding(missing));
         setStatus(`Installed ${installed.join(', ')}. Compiling…`);
