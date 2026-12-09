@@ -175,6 +175,61 @@ function parseInfo(text: string): { name: string; description: string }[] {
   return out;
 }
 
+// ---------- which mirror to download from ----------
+// TeX Live's default repository, mirror.ctan.org, sends each run to a random mirror, and tlmgr
+// sticks with it for the whole run, even when that mirror is down. So pick a mirror that answers
+// first, and try another when a download fails anyway.
+const TLNET = 'systems/texlive/tlnet';
+const MIRRORS = [
+  'https://mirror.ctan.org', // the redirector: a nearby mirror (checked before use)
+  'https://mirror.ctan.org',
+  'https://mirrors.mit.edu/CTAN',
+  'https://ftp.fau.de/ctan',
+  'https://mirror.ox.ac.uk/sites/ctan.org',
+  'https://mirrors.rit.edu/CTAN',
+  'https://ftp.math.utah.edu/pub/ctan/tex-archive',
+];
+let goodRepo: { url: string; at: number } | null = null;
+const badRepos = new Set<string>();
+
+/** The tlnet folder at `base`, as the redirector resolves it, if it answers within a few seconds. */
+async function checkRepo(base: string): Promise<string | null> {
+  try {
+    const r = await fetch(`${base}/${TLNET}/tlpkg/texlive.tlpdb.sha512`, { method: 'HEAD', redirect: 'follow', signal: AbortSignal.timeout(8000) });
+    if (!r.ok) return null;
+    return r.url.replace(/\/tlpkg\/texlive\.tlpdb\.sha512$/, '');
+  } catch { return null; }
+}
+
+async function pickRepo(): Promise<string> {
+  if (goodRepo && Date.now() - goodRepo.at < 1_800_000 && !badRepos.has(goodRepo.url)) return goodRepo.url;
+  for (const base of MIRRORS) {
+    const url = await checkRepo(base);
+    if (url && !badRepos.has(url)) { goodRepo = { url, at: Date.now() }; return url; }
+  }
+  badRepos.clear(); // all of them failed once: maybe it was the network; start over next time
+  throw new Error('Couldn\'t reach any TeX Live package mirror. Check your internet connection.');
+}
+
+/** tlmgr's output says a download didn't come through (it can still exit with success). */
+export function downloadFailed(output: string): boolean {
+  return /download(?:ing)? did not succeed|download_file failed|not downloaded\)|cannot (?:contact|download|open) .*(?:http|ftp)|Connection (?:timed out|refused)|unable to (?:get|download)|could not (?:resolve|download)/i.test(output);
+}
+
+/** Run a tlmgr command against a mirror that works, switching mirrors (up to 3) when downloads fail. */
+async function withRepository(go: (repo: string) => Promise<Run>): Promise<Run> {
+  let last: Run | null = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const repo = await pickRepo();
+    last = await go(repo);
+    const output = last.stdout + last.stderr;
+    if (!downloadFailed(output) && !(last.code !== 0 && /tlpdb|repository|mirror|http/i.test(output))) return last;
+    badRepos.add(repo);
+    goodRepo = null;
+  }
+  return last!;
+}
+
 // One package operation at a time (tlmgr locks its database).
 let queue: Promise<unknown> = Promise.resolve();
 function queued<T>(fn: () => Promise<T>): Promise<T> {
@@ -193,6 +248,7 @@ export async function installedPackages(): Promise<TexPackage[]> {
   const map = new Map<string, TexPackage>();
   for (const p of parseInfo(base.stdout)) map.set(p.name, { ...p, layer: 'base' });
   for (const p of parseInfo(user.stdout)) map.set(p.name, { ...p, layer: 'user' });
+  for (const [name, m] of Object.entries(readManual())) map.set(name, { name, description: m.description, layer: 'user' });
   return [...map.values()].filter((p) => !p.name.includes('.')).sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -202,7 +258,7 @@ let catalog: { at: number; list: { name: string; description: string }[] } | nul
 export async function searchPackages(query: string): Promise<TexPackage[]> {
   requireManaged();
   if (!catalog || Date.now() - catalog.at > 3_600_000) {
-    const r = await run('tlmgr', ['info', '--data', 'name,shortdesc'], 120_000);
+    const r = await withRepository((repo) => run('tlmgr', ['--repository', repo, 'info', '--data', 'name,shortdesc'], 120_000));
     if (r.code !== 0) throw new Error(`Couldn't reach the TeX Live package repository: ${r.stderr.trim().split('\n').pop()}`);
     catalog = { at: Date.now(), list: parseInfo(r.stdout).filter((p) => !p.name.includes('.')) };
   }
@@ -225,7 +281,7 @@ export async function packagesProviding(file: string): Promise<string[]> {
   requireManaged();
   const name = path.basename(file);
   if (!/^[\w.+-]+$/.test(name)) throw new Error('bad file name');
-  const r = await run('tlmgr', ['search', '--global', '--file', `/${name}`], 60_000);
+  const r = await withRepository((repo) => run('tlmgr', ['--repository', repo, 'search', '--global', '--file', `/${name}`], 120_000));
   if (r.code !== 0) throw new Error(`Couldn't search the TeX Live repository: ${(r.stderr || r.stdout).trim().split('\n').pop()}`);
   const found: { pkg: string; rank: number }[] = [];
   let pkg: string | null = null;
@@ -249,22 +305,93 @@ export async function packagesProviding(file: string): Promise<string[]> {
 const PKG_NAME = /^[\w.+-]+$/;
 
 async function tlmgrUser(args: string[]): Promise<string> {
-  const r = await run('tlmgr', ['--usermode', ...args], 600_000);
+  const r = await withRepository((repo) => run('tlmgr', ['--usermode', '--repository', repo, ...args], 600_000));
   const output = (r.stdout + r.stderr).trim();
-  if (r.code !== 0) throw new Error(output.split('\n').slice(-6).join('\n') || 'tlmgr failed');
+  if (r.code !== 0 || downloadFailed(output)) throw new Error(output.split('\n').slice(-6).join('\n') || 'tlmgr failed');
   return output;
+}
+
+// ---------- packages tlmgr won't install in user mode ----------
+// tlmgr refuses packages that ship a program as well (glossaries has makeglossaries, …): "package
+// X is not relocatable, cannot install it in user mode!", and still exits with success. For those,
+// unpack the package's texmf-dist files (the LaTeX side) into the user layer ourselves, and keep a
+// list of what went where so they show as installed and can be removed.
+const manualFile = () => path.join(cfg.userDir!, 'manual-packages.json');
+type Manual = Record<string, { description: string; files: string[] }>;
+
+function readManual(): Manual {
+  try { return JSON.parse(readFileSync(manualFile(), 'utf8')) as Manual; } catch { return {}; }
+}
+async function writeManual(m: Manual) {
+  await fs.writeFile(manualFile(), JSON.stringify(m, null, 2));
+}
+
+/** Names tlmgr reported it couldn't install in user mode. */
+export function notRelocatable(output: string): string[] {
+  return [...output.matchAll(/package (\S+) is not relocatable/g)].map((m) => m[1]);
+}
+
+async function installManually(name: string): Promise<string> {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'tex-pkg-'));
+  try {
+    const repo = await pickRepo();
+    const res = await fetch(`${repo}/archive/${name}.tar.xz`, { signal: AbortSignal.timeout(300_000) });
+    if (!res.ok) throw new Error(`Couldn't download ${name} (${res.status} from ${new URL(repo).host}).`);
+    const archive = path.join(tmp, 'pkg.tar.xz');
+    await fs.writeFile(archive, Buffer.from(await res.arrayBuffer()));
+    const out = path.join(tmp, 'x');
+    await fs.mkdir(out);
+    const tar = await run('tar', ['-xJf', archive, '-C', out]);
+    if (tar.code !== 0) throw new Error(`Couldn't unpack ${name}: ${tar.stderr.trim()}`);
+    let description = '';
+    try {
+      const obj = readFileSync(path.join(out, 'tlpkg', 'tlpobj', `${name}.tlpobj`), 'utf8');
+      description = /^shortdesc (.*)$/m.exec(obj)?.[1] ?? '';
+    } catch { /* no description */ }
+    const src = path.join(out, 'texmf-dist');
+    if (!existsSync(src)) throw new Error(`${name} has no LaTeX files to install.`);
+    const files = (await fs.readdir(src, { recursive: true, withFileTypes: true }))
+      .filter((d) => d.isFile())
+      .map((d) => path.relative(src, path.join(d.parentPath, d.name)));
+    await fs.cp(src, userTree(), { recursive: true, force: true });
+    const m = readManual();
+    m[name] = { description, files };
+    await writeManual(m);
+    return `Installed ${name} (its LaTeX files; ${files.length} files).`;
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+}
+
+async function removeManually(name: string) {
+  const m = readManual();
+  for (const f of m[name]?.files ?? []) await fs.rm(path.join(userTree(), f), { force: true });
+  delete m[name];
+  await writeManual(m);
 }
 
 export function installPackages(names: string[]): Promise<string> {
   requireManaged();
   if (!names.length || !names.every((n) => PKG_NAME.test(n))) throw new Error('bad package name');
-  return queued(async () => { await ensureUserTree(); return tlmgrUser(['install', ...names]); });
+  return queued(async () => {
+    await ensureUserTree();
+    let output = await tlmgrUser(['install', ...names]);
+    for (const name of notRelocatable(output)) output += `\n${await installManually(name)}`;
+    if (notRelocatable(output).length) await run('mktexlsr', [userTree()]);
+    return output;
+  });
 }
 
 export function removePackages(names: string[]): Promise<string> {
   requireManaged();
   if (!names.length || !names.every((n) => PKG_NAME.test(n))) throw new Error('bad package name');
-  return queued(async () => { await ensureUserTree(); return tlmgrUser(['remove', ...names]); });
+  return queued(async () => {
+    await ensureUserTree();
+    const manual = readManual();
+    const viaTlmgr = names.filter((n) => !manual[n]);
+    for (const n of names.filter((n) => manual[n])) await removeManually(n);
+    return viaTlmgr.length ? tlmgrUser(['remove', ...viaTlmgr]) : `Removed ${names.join(', ')}.`;
+  });
 }
 
 export function updateAll(): Promise<string> {
@@ -277,6 +404,7 @@ export function resetUserLayer(): Promise<void> {
   requireManaged();
   return queued(async () => {
     for (const d of ['texmf', 'texmf-var', 'texmf-config']) await fs.rm(path.join(cfg.userDir!, d), { recursive: true, force: true });
+    await fs.rm(manualFile(), { force: true });
     catalog = null;
   });
 }

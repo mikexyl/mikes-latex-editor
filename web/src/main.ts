@@ -883,8 +883,8 @@ $('conflict-overwrite').onclick = async () => {
 
 let compiling = false;
 
-async function saveAllAndCompile() {
-  if (!main || compiling) return;
+async function saveAllAndCompile(): Promise<CompileResult | null> {
+  if (!main || compiling) return null;
   compiling = true;
   const btn = $<HTMLButtonElement>('compile-btn');
   btn.disabled = true;
@@ -894,7 +894,7 @@ async function saveAllAndCompile() {
       const failed = [...open.values()].filter(isDirty);
       const why = (f: OpenFile) => `${f.path}${f.saveError ? ` (${f.saveError})` : ''}`;
       setStatus(`Not compiled: couldn't save ${failed.map(why).join(', ')}.`, true);
-      return;
+      return null;
     }
     setStatus('Compiling…');
     const result = await api.compile(main, commentPrefs.macro);
@@ -914,8 +914,10 @@ async function saveAllAndCompile() {
         (showedDiff ? ' · diff PDF updated' : ''),
       !result.ok,
     );
+    return result;
   } catch (e) {
     setStatus(`Compile failed: ${(e as Error).message}`, true);
+    return null;
   } finally {
     compiling = false;
     btn.disabled = false;
@@ -1431,9 +1433,18 @@ function missingPackageFix(file: string): HTMLElement {
     b.textContent = 'Installing…';
     setStatus(`Installing the package that provides ${file}…`);
     try {
-      const pkg = await installProviding(file);
-      setStatus(`Installed ${pkg}. Compiling…`);
-      await saveAllAndCompile();
+      // TeX Live packages don't declare what they need (tcolorbox needs environ, …), so keep
+      // installing whatever the next compile reports missing, a few rounds at most.
+      const installed: string[] = [];
+      let missing: string | undefined = file;
+      for (let round = 0; missing && round < 12; round++) {
+        setStatus(`Installing the package that provides ${missing}…`);
+        installed.push(await installProviding(missing));
+        setStatus(`Installed ${installed.join(', ')}. Compiling…`);
+        const result = await saveAllAndCompile();
+        const next = result?.problems.find((p) => p.missingFile)?.missingFile;
+        missing = next && next !== missing ? next : undefined;
+      }
     } catch (err) {
       b.disabled = false;
       b.textContent = 'Install & recompile';

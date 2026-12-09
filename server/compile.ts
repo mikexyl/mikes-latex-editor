@@ -98,17 +98,40 @@ export function setNoteMacro(root: string, name: unknown) {
 }
 const FALLBACK_FILE = 'latex-editor-review.tex';
 
+// Extra latexmk rules. glossaries: \makeglossaries writes .glo/.acn files that makeindex turns into
+// the .gls/.acr the next LaTeX run prints (what the makeglossaries script does, without needing
+// Perl modules or the script itself). Run inside the output folder: TeX's safety settings stop
+// makeindex writing to absolute paths.
+const RC_FILE = 'latexmkrc';
+const LATEXMK_RC = `
+add_cus_dep('glo', 'gls', 0, 'glossary_makeindex');
+add_cus_dep('acn', 'acr', 0, 'acronym_makeindex');
+sub glossary_makeindex { return run_makeindex($_[0], 'glo', 'gls', 'glg'); }
+sub acronym_makeindex { return run_makeindex($_[0], 'acn', 'acr', 'alg'); }
+sub run_makeindex {
+  my ($base, $in, $out, $log) = @_;
+  my ($name, $dir) = fileparse($base);
+  my $cwd = getcwd();
+  chdir $dir;
+  my $ret = system('makeindex', '-q', '-s', "$name.ist", '-t', "$name.$log", '-o', "$name.$out", "$name.$in");
+  chdir $cwd;
+  return $ret;
+}
+$clean_ext .= ' acr acn alg glo gls glg ist';
+`;
+
 async function runLatexmk(root: string, main: string, outDir: string, env: NodeJS.ProcessEnv, cwdDir: string): Promise<CompileResult> {
   const start = Date.now();
   const cwd = path.join(root, cwdDir);
   const outAbs = path.join(root, outDir);
   await fs.mkdir(outAbs, { recursive: true });
   await fs.writeFile(path.join(root, BUILD_DIR, FALLBACK_FILE), reviewFallbacks(noteMacros.get(root) ?? 'revnote'));
+  await fs.writeFile(path.join(root, BUILD_DIR, RC_FILE), LATEXMK_RC);
   const jobname = path.basename(main).replace(/\.tex$/, '');
   // Paths given to TeX are relative to cwd (TeX doesn't cope with spaces in paths).
   const rel = (p: string) => path.relative(cwd, p).split(path.sep).join('/') || '.';
   const args = [
-    '-pdf', '-synctex=1', '-interaction=nonstopmode', '-file-line-error', `-outdir=${rel(outAbs)}`,
+    '-r', rel(path.join(root, BUILD_DIR, RC_FILE)), '-pdf', '-synctex=1', '-interaction=nonstopmode', '-file-line-error', `-outdir=${rel(outAbs)}`,
     `-jobname=${jobname}`, '-usepretex', `-pretex=\\input{${rel(path.join(root, BUILD_DIR, FALLBACK_FILE))}}`,
     rel(path.join(root, main)),
   ];
