@@ -61,29 +61,50 @@ export function compileFile(
   return run;
 }
 
-// Fallbacks for the review markup (`changes` package syntax), so documents with tracked changes
-// compile without that package and without editing the preamble. They're injected before the
-// document is read and only take effect if nothing else defined these commands by
-// \begin{document}; a document that loads `changes` gets the real package. The PDF shows both
-// sides of each suggestion, like `changes` does: additions in blue, deletions in red and struck
-// through (with ulem's \sout, loaded at the end of the preamble unless the document already has
-// ulem or `changes`), comments hidden. Note macros (the project's,
-// \revnote by default, and \note from earlier versions) print \revnote{XL}{text} as a red
-// [XL: text], unless the document or a package defines them; \revnote[paper text]{XL}{text}, a note
-// about a selection, prints the paper text as usual first. Outlines, \revoutline{XL}{text}, print
-// as a blue [To write (XL): text]. Questions, \revask{XL}{question} or \revask[paper text]{XL}{question},
+// Review markup (`changes` package syntax), so documents with tracked changes compile without that
+// package and without editing the preamble. Injected before the document is read.
+//
+// Tracked changes (\added, \deleted, \replaced) are always drawn the editor's way, overriding any
+// definitions in the document (papers often carry a copy of older ones that hide deletions), unless
+// the document loads `changes`, which then draws them. Both sides of each suggestion show: additions
+// in blue, deletions in red and struck through with ulem's \sout (loaded at the end of the preamble
+// unless the document already has it). \sout fails on references and citations, so inside deletions
+// those are boxed first.
+//
+// The other marks only take effect if nothing else defined them by \begin{document}. Comments are
+// hidden. Note macros (the project's, \revnote by default, and \note from earlier versions) print
+// \revnote{XL}{text} as a red [XL: text]; \revnote[paper text]{XL}{text}, a note about a selection,
+// prints the paper text as usual first. Outlines, \revoutline{XL}{text}, print as a blue
+// [To write (XL): text]. Questions, \revask{XL}{question} or \revask[paper text]{XL}{question},
 // print the paper text as usual, then a purple [Question (XL): question].
 const noteFallback = (name: string) =>
   `  \\providecommand\\${name}[3][]{#1\\ifdefined\\textcolor\\textcolor{red}{[#2: #3]}\\else[#2: #3]\\fi}%\n`;
+const REF_COMMANDS = ['ref', 'pageref', 'eqref', 'autoref', 'nameref', 'cref', 'Cref', 'cpageref', 'Cpageref', 'label', 'url'];
+const CITE_COMMANDS = ['cite', 'citep', 'citet', 'citealp', 'citealt', 'citeauthor', 'citeyear', 'parencite', 'textcite', 'autocite', 'footcite'];
 const reviewFallbacks = (note: string) => String.raw`\makeatletter
-\ifdefined\AddToHook\AddToHook{begindocument/before}{%
-  \ifdefined\deleted\else\@ifpackageloaded{ulem}{}{\IfFileExists{ulem.sty}{\RequirePackage[normalem]{ulem}}{}}\fi}\fi
+\def\LE@ifchanges{\@ifpackageloaded{changes}}
+\def\LE@refbox#1{\ifdefined#1\expandafter\LE@refbox@\csname LE@o\string#1\endcsname#1\fi}
+\def\LE@refbox@#1#2{\DeclareCommandCopy#1#2\RenewDocumentCommand#2{sm}{\mbox{\IfBooleanTF{##1}{#1*{##2}}{#1{##2}}}}}
+\def\LE@citebox#1{\ifdefined#1\expandafter\LE@citebox@\csname LE@o\string#1\endcsname#1\fi}
+\def\LE@citebox@#1#2{\DeclareCommandCopy#1#2\RenewDocumentCommand#2{soom}{\mbox{\IfBooleanTF{##1}{\LE@cite{#1*}}{\LE@cite{#1}}{##2}{##3}{##4}}}}
+\def\LE@cite#1#2#3#4{\IfValueTF{#3}{#1[#2][#3]{#4}}{\IfValueTF{#2}{#1[#2]{#4}}{#1{#4}}}}
+\def\LE@protect{\ifdefined\sout\ifdefined\RenewDocumentCommand\ifdefined\DeclareCommandCopy
+  ${REF_COMMANDS.map((c) => `\\LE@refbox\\${c}`).join('')}%
+  ${CITE_COMMANDS.map((c) => `\\LE@citebox\\${c}`).join('')}%
+\fi\fi\fi}
+\def\LE@sout#1{\ifdefined\sout\sout{#1}\else#1\fi}
+\def\LE@add#1{\ifdefined\textcolor\textcolor{blue}{#1}\else#1\fi}
+\def\LE@del#1{{\LE@protect\ifdefined\textcolor\textcolor{red}{\LE@sout{#1}}\else\LE@sout{#1}\fi}}
+\def\LE@track{\LE@ifchanges{}{%
+  \DeclareRobustCommand\added[2][]{\LE@add{##2}}%
+  \DeclareRobustCommand\deleted[2][]{\LE@del{##2}}%
+  \DeclareRobustCommand\replaced[3][]{\LE@add{##2}\LE@del{##3}}}}
+\ifdefined\AddToHook
+  \AddToHook{begindocument/before}{\LE@ifchanges{}{\@ifpackageloaded{ulem}{}{\IfFileExists{ulem.sty}{\RequirePackage[normalem]{ulem}}{}}}}%
+  \AddToHook{begindocument/end}{\LE@track}%
+\else\AtBeginDocument{\LE@track}\fi
 \makeatother
 \AtBeginDocument{%
-  \providecommand\added[2][]{\ifdefined\textcolor\textcolor{blue}{#2}\else #2\fi}%
-  \providecommand\latexeditordel[1]{\ifdefined\textcolor\textcolor{red}{\ifdefined\sout\sout{#1}\else #1\fi}\else\ifdefined\sout\sout{#1}\else #1\fi\fi}%
-  \providecommand\deleted[2][]{\latexeditordel{#2}}%
-  \providecommand\replaced[3][]{\ifdefined\textcolor\textcolor{blue}{#2}\else #2\fi\latexeditordel{#3}}%
   \providecommand\highlight[2][]{#2}%
   \providecommand\comment[2][]{}%
   \providecommand\revoutline[2]{\ifdefined\textcolor\textcolor{blue}{[To write (#1): #2]}\else[To write (#1): #2]\fi}%
