@@ -27,6 +27,7 @@ import { MARKDOWN } from './markdown.ts';
 import { fileParts, numberHeadings, type TocEntry } from './toc.ts';
 import { setPageBreaks } from './pages.ts';
 import { compileQuery, findMatches, replacementFor, type Match, type SearchOptions } from './search.ts';
+import { GitPanel } from './git-panel.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -222,6 +223,13 @@ async function openFile(path: string): Promise<OpenFile> {
   return f;
 }
 
+/** A save changes what git sees: update the Git tab (debounced: autosave runs often). */
+let gitSaveTimer: number | undefined;
+function gitSaved() {
+  clearTimeout(gitSaveTimer);
+  gitSaveTimer = window.setTimeout(() => gitPanel.saved(), 800);
+}
+
 /** Saves one file. Saves of the same file are serialized so mtimes stay consistent. */
 function save(f: OpenFile, opts: { force?: boolean } = {}): Promise<void> {
   f.saving = f.saving.then(async () => {
@@ -233,6 +241,7 @@ function save(f: OpenFile, opts: { force?: boolean } = {}): Promise<void> {
       f.savedDoc = doc;
       f.saveError = undefined;
       if (conflictPath === f.path) hideConflict();
+      gitSaved();
     } catch (e) {
       if (e instanceof ConflictError) {
         f.saveError = 'it was changed on disk; choose Reload from disk or Keep my version in the bar at the top';
@@ -674,19 +683,41 @@ document.addEventListener('selectionchange', () => {
   markTimer = window.setTimeout(markCurrentHeading, 120);
 });
 
-type SidebarTab = 'files' | 'toc' | 'search';
+type SidebarTab = 'files' | 'toc' | 'search' | 'git';
 function showSidebarTab(tab: SidebarTab) {
   if (filesHidden) setFilesHidden(false);
   $('tab-files').setAttribute('aria-selected', String(tab === 'files'));
   $('tab-toc').setAttribute('aria-selected', String(tab === 'toc'));
   $('tab-search').setAttribute('aria-selected', String(tab === 'search'));
+  $('tab-git').setAttribute('aria-selected', String(tab === 'git'));
   $('file-tree').hidden = tab !== 'files';
   $('toc').hidden = tab !== 'toc';
   $('search-pane').hidden = tab !== 'search';
+  $('git-pane').hidden = tab !== 'git';
   store.set('sidebar-tab', tab);
   if (tab === 'toc') renderToc();
   if (tab === 'search') { diskText.clear(); void runSearch(); }
+  if (tab === 'git') void gitPanel.refresh(true);
 }
+$('tab-git').onclick = () => showSidebarTab('git');
+
+/** Files on disk changed under the editor (a pull, undoing one): reload them and the file tree. */
+async function pickUpDiskChanges() {
+  await refreshFromDisk();
+  for (const f of open.values()) if (conflictPath === f.path && !isDirty(f)) hideConflict();
+  try { project.tree = (await api.project()).tree; renderTree(); } catch { /* keep the old tree */ }
+  void refreshProjectMacros();
+  void saveAllAndCompile(); // the PDF should show what came in
+}
+const gitPanel = new GitPanel($('git-pane'), $('tab-git'), {
+  saveAll,
+  changedOnDisk: pickUpDiskChanges,
+  historyChanged: () => void loadGitLog(),
+  open: (path) => {
+    if (VIEWABLE.test(path)) showViewer(path);
+    else if (TEXT_EXT.test(path)) { ensureEditorVisible(); void openFile(path); }
+  },
+});
 $('tab-files').onclick = () => showSidebarTab('files');
 $('tab-toc').onclick = () => showSidebarTab('toc');
 $('tab-search').onclick = () => { showSidebarTab('search'); $<HTMLInputElement>('search-input').focus(); };
@@ -1698,7 +1729,7 @@ setFilesHidden(filesHidden);
 
 // ---------- startup ----------
 
-window.addEventListener('focus', () => { void refreshFromDisk(); void loadGitLog(); });
+window.addEventListener('focus', () => { void refreshFromDisk(); void loadGitLog(); if (!$('git-pane').hidden) void gitPanel.refresh(); });
 // The desktop app asks this before closing the window: save everything, and say what's still unsaved.
 (window as unknown as { mikesBeforeClose: () => Promise<string[]> }).mikesBeforeClose = async () => {
   await saveAll();
@@ -1798,6 +1829,8 @@ async function start() {
   await refreshProjectMacros(); // before the first render, so included files' math is right
   const first = main || project.tree.find((e) => e.type === 'file' && TEXT_EXT.test(e.path))?.path;
   if (store.get('sidebar-tab') === 'toc') showSidebarTab('toc');
+  else if (store.get('sidebar-tab') === 'git') showSidebarTab('git');
+  else gitPanel.saved(); // just the tab's count of changes
   if (first) await openFile(first);
   if (main) await saveAllAndCompile();
   else setStatus('No .tex file with \\documentclass found in this folder.', true);

@@ -21,7 +21,8 @@ Headings, math, figures, TikZ, tables and citations show the way they print, acr
 Track changes, comments and questions for co-authors, like a word processor, but saved as
 plain LaTeX in your `.tex` files. They travel through git, email and Overleaf. A review panel
 accepts or resolves them one by one or all at once, and **Save diff PDF** makes the latexdiff
-file a revision needs.
+file a revision needs. The **Git** tab commits your changes and pulls and pushes co-authors' work,
+with no terminal needed.
 
 ## Present Beamer slides, with live demos
 

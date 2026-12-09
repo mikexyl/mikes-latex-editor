@@ -14,6 +14,7 @@ import { compile, setNoteMacro, BUILD_DIR, pdfPathFor } from './compile.ts';
 import { synctexForward, synctexBackward, synctexPages, gitLog, gitShow, buildDiff, diffPdfPath, saveDiffPdf } from './tools.ts';
 import { addRecent, removeRecent, listRecent, listFolder, checkProjectDir } from './projects.ts';
 import { texRoutes } from './tex-routes.ts';
+import { gitStatus, gitFetch, gitCommit, gitPull, gitPush, gitAbortMerge, gitInit } from './git.ts';
 
 export type ServerOptions = {
   /** The project opened first. */
@@ -307,6 +308,18 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const content = await gitShow(root, String(req.query.rev ?? ''), file);
     res.json({ exists: content !== null, content: content ?? '' });
   }));
+
+  // ---- the Git tab: status, commit, pull, push ----
+  app.get('/api/git/status', wrap(async (req, res) => {
+    const root = rootOf(res);
+    if (req.query.fetch === '1') await gitFetch(root);
+    res.json(await gitStatus(root));
+  }));
+  app.post('/api/git/commit', wrap(async (req, res) => res.json(await gitCommit(rootOf(res), String(req.body?.message ?? '')))));
+  app.post('/api/git/pull', wrap(async (_req, res) => res.json(await gitPull(rootOf(res)))));
+  app.post('/api/git/push', wrap(async (_req, res) => res.json(await gitPush(rootOf(res)))));
+  app.post('/api/git/abort-merge', wrap(async (_req, res) => res.json(await gitAbortMerge(rootOf(res)))));
+  app.post('/api/git/init', wrap(async (_req, res) => res.json(await gitInit(rootOf(res)))));
 
   app.post('/api/diff', wrap(async (req, res) => {
     const root = rootOf(res);

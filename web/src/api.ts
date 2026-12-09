@@ -3,6 +3,8 @@ import type { CompileResult, Problem } from '../../server/compile.ts';
 export type { CompileResult, Problem };
 export type { TexStatus, TexPackage } from '../../server/tex.ts';
 import type { TexStatus, TexPackage } from '../../server/tex.ts';
+import type { GitStatus, GitResult } from '../../server/git.ts';
+export type { GitStatus, GitResult, FileState } from '../../server/git.ts';
 export type Entry = { path: string; type: 'file' | 'dir' };
 export type Project = { name: string; root: string; tree: Entry[]; mains: string[] };
 export type PdfBox = { page: number; h: number; v: number; width: number; height: number };
@@ -55,6 +57,8 @@ async function call(url: string, init: RequestInit = {}): Promise<Response> {
   return res;
 }
 
+const gitPost = (url: string, body?: unknown) => call(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) }).then(json<GitResult>);
+
 export const api = {
   project: () => call('/api/project').then(json<Project>),
 
@@ -96,6 +100,12 @@ export const api = {
       .then(json<{ file: string | null; line: number | null }>),
 
   gitLog: () => call('/api/git/log').then(json<{ repo: boolean; commits: Commit[] }>),
+  gitStatus: (fetch = false) => call(`/api/git/status${fetch ? '?fetch=1' : ''}`).then(json<GitStatus>),
+  gitCommit: (message: string) => gitPost('/api/git/commit', { message }),
+  gitPull: () => gitPost('/api/git/pull'),
+  gitPush: () => gitPost('/api/git/push'),
+  gitAbortMerge: () => gitPost('/api/git/abort-merge'),
+  gitInit: () => gitPost('/api/git/init'),
 
   gitShow: (rev: string, path: string) =>
     call(`/api/git/show?rev=${q(rev)}&path=${q(path)}`).then(json<{ exists: boolean; content: string }>),

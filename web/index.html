@@ -188,9 +188,11 @@
           <button role="tab" id="tab-files" aria-selected="true" aria-controls="file-tree">Files</button>
           <button role="tab" id="tab-toc" aria-selected="false" aria-controls="toc" title="The document's sections, including \input files: click to go there">Contents</button>
           <button role="tab" id="tab-search" aria-selected="false" aria-controls="search-pane" title="Search all files in the project (Ctrl+Shift+F / ⌘⇧F)">Search</button>
+          <button role="tab" id="tab-git" aria-selected="false" aria-controls="git-pane" title="Commit your changes and sync with co-authors (git)">Git</button>
         </div>
         <div class="file-tree" id="file-tree" role="tabpanel"></div>
         <div class="toc" id="toc" role="tabpanel" hidden></div>
+        <div class="git-pane" id="git-pane" role="tabpanel" hidden></div>
         <div class="search-pane" id="search-pane" role="tabpanel" hidden>
           <form class="search-form" id="search-form">
             <input id="search-input" type="search" placeholder="Search all files" spellcheck="false" autocomplete="off" aria-label="Search all files" />

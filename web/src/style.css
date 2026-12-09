@@ -156,10 +156,10 @@ button.link:hover { color: var(--text); text-decoration: underline; }
 }
 .file-tree, .toc { flex: 1; min-height: 0; overflow: auto; padding: 6px 0; }
 .file-tree[hidden], .toc[hidden] { display: none; }
-.side-tabs { display: flex; gap: 2px; padding: 6px 8px 0; border-bottom: 1px solid var(--border); }
+.side-tabs { display: flex; gap: 0; padding: 6px 4px 0; border-bottom: 1px solid var(--border); }
 .side-tabs button {
   border: none; border-bottom: 2px solid transparent; border-radius: 0; background: none;
-  padding: 3px 8px 5px; color: var(--muted); font-weight: 600;
+  padding: 3px 8px 5px; color: var(--muted); font-weight: 600; white-space: nowrap;
 }
 .side-tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--text); }
 .side-tabs button:hover { color: var(--text); }
@@ -179,6 +179,37 @@ button.link:hover { color: var(--text); text-decoration: underline; }
 .toc-item .toc-file { color: var(--muted); font-size: 11px; margin-left: 6px; font-weight: 400; }
 .toc-empty { color: var(--muted); padding: 8px 12px; font-size: 13px; }
 /* Search: every text file in the project */
+/* ---- Git tab (git-panel.ts) ---- */
+.git-pane { flex: 1; min-height: 0; overflow: auto; padding: 8px 10px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.git-pane[hidden] { display: none; }
+.git-head { display: flex; flex-direction: column; gap: 6px; }
+.git-branch { display: flex; flex-direction: column; gap: 1px; }
+.git-branch-name { font-weight: 600; overflow-wrap: anywhere; }
+.git-branch-name::before { content: '⎇ '; color: var(--muted); }
+.git-sync { color: var(--muted); font-size: 12px; }
+.git-buttons { display: flex; gap: 6px; }
+.git-buttons button { flex: 1; }
+.git-pane button.git-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.git-pane button:disabled { opacity: 0.5; cursor: default; filter: none; }
+.git-label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 4px; }
+.git-files { list-style: none; margin: 0; padding: 0; }
+.git-file { display: flex; gap: 6px; align-items: baseline; padding: 2px 4px; border-radius: 4px; cursor: pointer; }
+.git-file:hover { background: var(--hover); }
+.git-file.deleted { cursor: default; text-decoration: line-through; color: var(--muted); }
+.git-kind { flex: none; width: 1.2em; text-align: center; font: 600 11px ui-monospace, Menlo, monospace; color: var(--muted); }
+.git-file.modified .git-kind { color: var(--warning); }
+.git-file.added .git-kind, .git-file.untracked .git-kind { color: var(--accent); }
+.git-file.deleted .git-kind { color: var(--error); }
+.git-file.conflict .git-kind, .git-file.conflict .git-path { color: var(--error); font-weight: 600; }
+.git-path { overflow-wrap: anywhere; }
+.git-commit { display: flex; flex-direction: column; gap: 6px; }
+.git-commit textarea { width: 100%; resize: vertical; font: inherit; padding: 4px 6px; }
+.git-merge { padding: 8px; border-radius: 6px; background: var(--banner-bg); border: 1px solid var(--banner-border); display: flex; flex-direction: column; gap: 6px; }
+.git-merge p { margin: 0; }
+.git-note { margin: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.git-note.error { color: var(--error); }
+.git-empty { margin: 0; color: var(--muted); line-height: 1.5; }
+.side-tabs .badge { margin-left: 2px; font-size: 10px; }
 .search-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .search-pane[hidden] { display: none; }
 .search-form { padding: 8px; display: flex; flex-direction: column; gap: 6px; border-bottom: 1px solid var(--border); }
