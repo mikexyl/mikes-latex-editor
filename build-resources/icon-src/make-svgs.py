@@ -3,7 +3,7 @@
 import sys, os
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
 GRAD='<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2f3e86"/><stop offset="1" stop-color="#171c4f"/></linearGradient>'
-def quill(L=540, w=84, notch=True):
+def quill(L=486, w=80, notch=True):
     a=0.2*L
     up=f'M{a} 0 C{a+50} {-w} {L-140} {-w*1.05} {L-50} {-w*0.8} C{L-18} {-w*0.55} {L} {-w*0.25} {L} 0 Z'
     lo=f'M{a} 0 C{a+50} {w*0.85} {L-140} {w*0.9} {L-50} {w*0.68} C{L-18} {w*0.45} {L} {w*0.2} {L} 0 Z'
@@ -14,15 +14,15 @@ def quill(L=540, w=84, notch=True):
 <path d="M40 -10 L{L} -3 L{L} 3 L40 10 Z" fill="#f6f0e3"/>
 <path d="M44 -15 L-34 0 L44 15 Z" fill="#141a48"/><path d="M44 -15 L-34 0 L44 0 Z" fill="#3a4699"/><path d="M40 -1.5 L0 0 L40 1.5 Z" fill="#f6f0e3" opacity="0.7"/>'''
 def mark(stroke=92, shelf=True, details=True):
-    m='M300 300 L512 560 L724 300 V720'
+    m='M259 322 L512 570 L765 322 V705'
     out=f'<path d="{m}" stroke="#1f8f7f" stroke-width="{stroke}" fill="none" stroke-linecap="round" stroke-linejoin="round" transform="translate(0 12)"/>'
     out+=f'<path d="{m}" stroke="#2ec4ad" stroke-width="{stroke}" fill="none" stroke-linecap="round" stroke-linejoin="round"/>'
     if details:
-        out+='<path d="M560 470 L690 312" stroke="#bdf5ea" stroke-width="18" fill="none" stroke-linecap="round" opacity="0.6"/>'
-        out+='<path d="M748 330 V600" stroke="#bdf5ea" stroke-width="18" fill="none" stroke-linecap="round" opacity="0.35"/>'
-    out+=f'<g transform="translate(300 742) rotate(-90)">{quill(notch=details)}</g>'
+        out+='<path d="M572 486 L724 336" stroke="#bdf5ea" stroke-width="18" fill="none" stroke-linecap="round" opacity="0.6"/>'
+        out+='<path d="M789 352 V590" stroke="#bdf5ea" stroke-width="18" fill="none" stroke-linecap="round" opacity="0.35"/>'
+    out+=f'<g transform="translate(259 728) rotate(-90)">{quill(notch=details)}</g>'
     if shelf:
-        out+='<rect x="190" y="772" width="644" height="30" rx="15" fill="#e9e0cf"/><rect x="190" y="790" width="644" height="12" rx="6" fill="#cfc4ae"/>'
+        out+='<rect x="162" y="756" width="700" height="30" rx="15" fill="#e9e0cf"/><rect x="162" y="774" width="700" height="12" rx="6" fill="#cfc4ae"/>'
     return out
 def svg(tile, body, k=1.0, cy=540):
     x,r=tile
