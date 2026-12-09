@@ -243,16 +243,27 @@ async function confirmClose(win: BrowserWindow) {
   }
 }
 
-/** A new window: on `project` (already opened on the server), else showing the project picker. */
-function newWindow(project?: string) {
+/**
+ * A new window: on `project` (already opened on the server), else showing the project picker.
+ * `main` and `file` pick its main file and the file it opens first.
+ */
+function newWindow(project?: string, opts: { main?: string; file?: string } = {}) {
   if (!server) return;
-  createWindow(server.url, project ? `project=${encodeURIComponent(project)}` : 'pick=1');
+  if (!project) { createWindow(server.url, 'pick=1'); return; }
+  const q = new URLSearchParams({ project });
+  if (opts.main) q.set('main', opts.main);
+  if (opts.file) q.set('file', opts.file);
+  createWindow(server.url, q.toString());
 }
 
 // Launching the app again (e.g. the dock's "New Window") opens another window.
 app.on('second-instance', () => newWindow());
 
-ipcMain.handle('new-window', (_e, project?: unknown) => newWindow(typeof project === 'string' ? project : undefined));
+ipcMain.handle('new-window', (_e, project?: unknown, opts?: unknown) => {
+  const o = (opts && typeof opts === 'object' ? opts : {}) as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
+  newWindow(str(project), { main: str(o.main), file: str(o.file) });
+});
 
 ipcMain.handle('pick-folder', async (e, defaultPath?: string) => {
   const parent = BrowserWindow.fromWebContents(e.sender);

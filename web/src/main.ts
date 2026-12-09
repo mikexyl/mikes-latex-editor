@@ -242,6 +242,7 @@ function save(f: OpenFile, opts: { force?: boolean } = {}): Promise<void> {
       f.saveError = undefined;
       if (conflictPath === f.path) hideConflict();
       gitSaved();
+      fileChannel.postMessage({ from: WINDOW_ID, root: project.root, path: f.path, content: doc.toString(), mtime });
     } catch (e) {
       if (e instanceof ConflictError) {
         f.saveError = 'it was changed on disk; choose Reload from disk or Keep my version in the bar at the top';
@@ -263,6 +264,25 @@ async function saveAll(): Promise<boolean> {
   await Promise.all([...open.values()].map((f) => save(f)));
   return [...open.values()].every((f) => !isDirty(f));
 }
+
+// ---------- other windows on the same project ----------
+// A save here is shown at once in every other window that has the file open (a paper and its
+// response letter in two windows, say). A window with unsaved edits of its own keeps them, and its
+// next save meets the usual "changed on disk" choice; leaving a window saves it first, so that's rare.
+const WINDOW_ID = Math.random().toString(36).slice(2);
+type FileSaved = { from: string; root: string; path: string; content: string; mtime: number };
+const fileChannel = new BroadcastChannel('mikes-files');
+fileChannel.onmessage = (ev: MessageEvent<FileSaved>) => {
+  const m = ev.data;
+  if (!project || m.from === WINDOW_ID || m.root !== project.root) return;
+  const f = open.get(m.path);
+  if (!f || f.mtime === m.mtime || isDirty(f)) return;
+  f.mtime = m.mtime;
+  if (m.content !== liveState(f).doc.toString()) replaceContent(f, m.content);
+  diskText.delete(m.path);
+};
+// Leaving a window saves it now rather than at the next autosave, so the other window is current.
+window.addEventListener('blur', () => { if ([...open.values()].some(isDirty)) void saveAll(); });
 
 /** Pick up edits made outside the editor (git, another editor) for files with no unsaved changes. */
 async function refreshFromDisk() {
@@ -1351,11 +1371,52 @@ function renderTree() {
       } else {
         el.onclick = () => { ensureEditorVisible(); void openFile(e.path); };
         if (!viewer.path && current?.path === e.path) el.classList.add('active');
+        if (desktop?.newWindow) {
+          el.oncontextmenu = (ev) => {
+            ev.preventDefault();
+            showMenu(ev.clientX, ev.clientY, [{ label: 'Open in new window', run: () => openInNewWindow(e.path) }]);
+          };
+        }
       }
       return el;
     }),
   );
   renderDirty();
+}
+
+/**
+ * Another window on this project, opened on `path`. A file with its own \documentclass (a response
+ * letter) becomes that window's main file, with its own PDF; any other file keeps this main file.
+ */
+async function openInNewWindow(path: string) {
+  await saveAll(); // the new window reads the files from disk
+  const m = project.mains.includes(path) ? path : main;
+  await desktop!.newWindow!(project.root, { main: m, file: path });
+}
+
+/** A small menu at (x, y); closes on a choice, a click elsewhere or Escape. */
+function showMenu(x: number, y: number, items: { label: string; run: () => unknown }[]) {
+  document.querySelector('.ctx-menu')?.remove();
+  const menu = document.createElement('div');
+  menu.className = 'ctx-menu';
+  menu.setAttribute('role', 'menu');
+  const close = () => { menu.remove(); document.removeEventListener('mousedown', outside, true); document.removeEventListener('keydown', esc, true); };
+  const outside = (e: MouseEvent) => { if (!menu.contains(e.target as Node)) close(); };
+  const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+  for (const item of items) {
+    const b = document.createElement('button');
+    b.setAttribute('role', 'menuitem');
+    b.textContent = item.label;
+    b.onclick = () => { close(); void item.run(); };
+    menu.append(b);
+  }
+  document.body.append(menu);
+  const r = menu.getBoundingClientRect();
+  menu.style.left = `${Math.min(x, innerWidth - r.width - 4)}px`;
+  menu.style.top = `${Math.min(y, innerHeight - r.height - 4)}px`;
+  document.addEventListener('mousedown', outside, true);
+  document.addEventListener('keydown', esc, true);
+  menu.querySelector('button')?.focus();
 }
 
 function renderDirty() {
@@ -1836,6 +1897,14 @@ async function loadProject(): Promise<Project> {
   return api.project();
 }
 
+/** The main file this window uses (sessionStorage is per window and survives reloads). */
+function windowMain(root: string): string | null {
+  try { return sessionStorage.getItem(`main:${root}`); } catch { return null; }
+}
+function rememberWindowMain(root: string, m: string) {
+  try { sessionStorage.setItem(`main:${root}`, m); } catch { /* storage unavailable */ }
+}
+
 async function start() {
   const params = new URLSearchParams(location.search);
   if (params.has('project') || params.has('pick')) history.replaceState(null, '', location.pathname);
@@ -1857,8 +1926,12 @@ async function start() {
 
   const select = $<HTMLSelectElement>('main-select');
   select.replaceChildren(...project.mains.map((m) => new Option(m, m)));
+  // This window's main file: the one it was opened for, the one it had before a reload, or the
+  // project's last one. Two windows on one project (paper and response letter) keep their own.
   const remembered = store.get(`main:${project.root}`);
-  main = remembered && project.mains.includes(remembered) ? remembered : project.mains[0] ?? '';
+  main = [params.get('main'), windowMain(project.root), remembered].find((m) => !!m && project.mains.includes(m))
+    ?? project.mains[0] ?? '';
+  rememberWindowMain(project.root, main);
   setAssetBase(mainDir());
   select.value = main;
   select.onchange = () => {
@@ -1869,6 +1942,7 @@ async function start() {
     renderBackToMain();
     void refreshProjectMacros();
     store.set(`main:${project.root}`, main);
+    rememberWindowMain(project.root, main);
     void saveAllAndCompile();
   };
   $<HTMLButtonElement>('compile-btn').disabled = !main;
@@ -1886,7 +1960,9 @@ async function start() {
   renderTree();
   void loadGitLog();
   await refreshProjectMacros(); // before the first render, so included files' math is right
-  const first = main || project.tree.find((e) => e.type === 'file' && TEXT_EXT.test(e.path))?.path;
+  const askedFile = params.get('file');
+  const first = (askedFile && project.tree.some((e) => e.path === askedFile) ? askedFile : null)
+    ?? (main || project.tree.find((e) => e.type === 'file' && TEXT_EXT.test(e.path))?.path);
   if (store.get('sidebar-tab') === 'toc') showSidebarTab('toc');
   else if (store.get('sidebar-tab') === 'git') showSidebarTab('git');
   else gitPanel.saved(); // just the tab's count of changes

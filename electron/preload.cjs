@@ -10,7 +10,7 @@ contextBridge.exposeInMainWorld('desktop', {
   /** Open a folder in Finder / the file manager; resolves to '' or an error message. */
   openFolder: (p) => ipcRenderer.invoke('open-folder', p),
   /** Open another editor window, on `project` (opened on the server first) or the project picker. */
-  newWindow: (project) => ipcRenderer.invoke('new-window', project),
+  newWindow: (project, opts) => ipcRenderer.invoke('new-window', project, opts),
   /** Present `main`'s PDF: slides on another display, presenter view on this one. */
   present: (opts) => ipcRenderer.invoke('present-start', opts),
   /** End the presentation (closes its windows). */
