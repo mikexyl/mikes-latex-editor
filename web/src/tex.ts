@@ -137,8 +137,8 @@ export async function installProviding(file: string): Promise<string> {
  */
 export async function installMissingFor(main: string, file: string): Promise<string[]> {
   const [{ packages }, providers] = await Promise.all([api.missingPackages(main), api.texProviders(file)]);
-  const all = [...new Set([...(providers.packages[0] ? [providers.packages[0]] : []), ...packages])];
-  if (!all.length) throw new Error(`No TeX Live package provides ${file}.`);
+  if (!providers.packages.length) throw new Error(`No TeX Live package provides ${file}.`);
+  const all = [...new Set([providers.packages[0], ...packages])];
   await api.texInstall(all);
   return all;
 }

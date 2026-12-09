@@ -333,10 +333,13 @@ export function preambleFiles(source: string): { files: string[]; inputs: string
 }
 
 /** Of these file names, the ones TeX can't find (looking next to the paper too). */
-async function notFound(files: string[], cwd: string): Promise<string[]> {
+async function notFound(files: string[], cwd: string, root: string): Promise<string[]> {
   if (!files.length) return [];
+  const env = texEnv();
+  // Also the project's top folder, as compiles search it (see searchPaths in compile.ts).
+  env.TEXINPUTS = `.${path.delimiter}${root}${path.delimiter}${env.TEXINPUTS ?? ''}`;
   const r = await new Promise<Run>((resolve) => {
-    const child = spawn('kpsewhich', files, { cwd, env: texEnv() });
+    const child = spawn('kpsewhich', files, { cwd, env });
     let stdout = '';
     child.stdout.on('data', (d) => (stdout += d));
     child.on('error', () => resolve({ code: -1, stdout, stderr: '' }));
@@ -369,7 +372,7 @@ export async function missingFromPreamble(root: string, main: string): Promise<{
     }
   };
   await read(main, 0);
-  const missing = await notFound([...files], path.join(root, path.dirname(main)));
+  const missing = await notFound([...files], path.join(root, path.dirname(main)), root);
   if (!missing.length) return { packages: [], unknown: [] };
   const providers = await providersOf(missing);
   const packages = new Set<string>();

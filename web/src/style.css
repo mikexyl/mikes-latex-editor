@@ -995,6 +995,9 @@ body.zen .editor-pane { background: var(--panel); }
 .tx-output { max-height: 120px; overflow: auto; font: 11px/1.4 var(--mono); background: var(--hover); border-radius: 6px; padding: 6px 8px; margin: 8px 0 0; white-space: pre-wrap; }
 .tx-actions { display: flex; gap: 6px; }
 .problems li .fix { margin-left: 8px; font-size: 12px; padding: 0 8px; }
+.problems li .missing-fix { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.problems li .missing-fix .fix { margin-left: 0; }
+.problems li .install-failed { flex: 1 1 100%; padding: 4px 8px; border-left: 3px solid var(--error); background: color-mix(in srgb, var(--error) 12%, transparent); font-size: 12px; line-height: 1.4; white-space: normal; cursor: default; }
 .problems li .hint { color: var(--muted); margin-left: 6px; }
 
 /* ---------- dark theme (⚙ Theme; "System" follows the OS). settings.ts sets data-theme. ---------- */

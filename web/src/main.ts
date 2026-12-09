@@ -1423,48 +1423,83 @@ function missingPackageFix(file: string): HTMLElement {
     hint.textContent = `Install it with \`tlmgr --usermode install ${name}\` or \`sudo tlmgr install ${name}\` (the package name may differ).`;
     return hint;
   }
+  const box = document.createElement('span');
+  box.className = 'missing-fix';
+  box.dataset.file = file;
   const b = document.createElement('button');
   b.className = 'fix primary';
   b.textContent = 'Install & recompile';
   b.title = `Install the TeX Live package that provides ${file} into the app's TeX, then compile again`;
+  box.append(b);
+  const failed = installFailures.get(file);
+  if (failed) { box.append(failureNote(failed)); b.textContent = 'Try again'; }
   b.onclick = async (e) => {
     e.stopPropagation();
     b.disabled = true;
     b.textContent = 'Installing…';
+    box.querySelector('.install-failed')?.remove();
+    installFailures.delete(file);
     setStatus(`Installing the package that provides ${file}…`);
+    // TeX Live packages don't declare what they need (tcolorbox needs environ, …), so keep
+    // installing whatever the next compile reports missing, a few rounds at most.
+    const installed: string[] = [];
+    let missing: string | undefined = file;
     try {
-      // TeX Live packages don't declare what they need (tcolorbox needs environ, …), so keep
-      // installing whatever the next compile reports missing, a few rounds at most.
-      const installed: string[] = [];
-      let missing: string | undefined = file;
       for (let round = 0; missing && round < 12; round++) {
+        let pkgs: string[] | null = null;
         if (round === 0 && main) {
           // First everything the preamble names that's missing, so that's one round, not one each.
           setStatus('Looking for missing packages in the preamble…');
-          const pkgs = await installMissingFor(main, missing).catch(() => null);
-          if (pkgs) {
-            installed.push(...pkgs);
-            setStatus(`Installed ${installed.join(', ')}. Compiling…`);
-            const result = await saveAllAndCompile();
-            const next = result?.problems.find((p) => p.missingFile)?.missingFile;
-            missing = next && next !== missing ? next : undefined;
-            continue;
-          }
+          pkgs = await installMissingFor(main, missing).catch(() => null);
         }
-        setStatus(`Installing the package that provides ${missing}…`);
-        installed.push(await installProviding(missing));
+        if (!pkgs) {
+          setStatus(`Installing the package that provides ${missing}…`);
+          pkgs = [await installProviding(missing)];
+        }
+        installed.push(...pkgs);
         setStatus(`Installed ${installed.join(', ')}. Compiling…`);
         const result = await saveAllAndCompile();
         const next = result?.problems.find((p) => p.missingFile)?.missingFile;
-        missing = next && next !== missing ? next : undefined;
+        if (next && next === missing) {
+          // Installing didn't bring it: say so rather than stop quietly.
+          throw new Error(`Installed ${installed.join(', ')}, but ${missing} is still missing.`);
+        }
+        missing = next;
       }
     } catch (err) {
+      const why = (err as Error).message;
+      const note = /^No TeX Live package provides/.test(why)
+        ? `${why.replace(/\.$/, '')}, so there's nothing to install. If it came with a template or from a co-author, put it in the project folder: next to ${main ?? 'the main file'} or at the top of the project.`
+        : `Couldn't install ${missing ?? file}: ${why}`;
+      reportInstallFailure(missing ?? file, note);
       b.disabled = false;
-      b.textContent = 'Install & recompile';
-      setStatus((err as Error).message, true);
+      b.textContent = 'Try again';
     }
   };
-  return b;
+  return box;
+}
+
+/** Why installing a missing file failed, kept so the problems list shows it after recompiles. */
+const installFailures = new Map<string, string>();
+
+function failureNote(text: string): HTMLElement {
+  const note = document.createElement('div');
+  note.className = 'install-failed';
+  note.textContent = text;
+  return note;
+}
+
+function reportInstallFailure(file: string, text: string) {
+  installFailures.set(file, text);
+  setStatus(text, true);
+  // The problems list may have been redrawn by a compile since the click: update what's shown now.
+  for (const box of document.querySelectorAll<HTMLElement>('.missing-fix')) {
+    if (box.dataset.file !== file) continue;
+    box.querySelector('.install-failed')?.remove();
+    box.append(failureNote(text));
+    const btn = box.querySelector('button');
+    if (btn) { btn.disabled = false; btn.textContent = 'Try again'; }
+  }
 }
 
 $('log-toggle').onclick = () => {

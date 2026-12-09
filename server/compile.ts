@@ -120,6 +120,18 @@ sub run_makeindex {
 $clean_ext .= ' acr acn alg glo gls glg ist';
 `;
 
+/**
+ * A file in a subfolder (ral-round1/response.tex) also finds .sty/.cls/.bib/.bst files kept at the
+ * top of the project, as on Overleaf. Its own folder still comes first, and the trailing separator
+ * keeps TeX's usual places after these.
+ */
+function searchPaths(root: string, cwd: string): NodeJS.ProcessEnv {
+  if (path.resolve(cwd) === path.resolve(root)) return {};
+  const base = texEnv();
+  const add = (name: string) => `.${path.delimiter}${root}${path.delimiter}${base[name] ?? ''}`;
+  return { TEXINPUTS: add('TEXINPUTS'), BIBINPUTS: add('BIBINPUTS'), BSTINPUTS: add('BSTINPUTS') };
+}
+
 async function runLatexmk(root: string, main: string, outDir: string, env: NodeJS.ProcessEnv, cwdDir: string): Promise<CompileResult> {
   const start = Date.now();
   const cwd = path.join(root, cwdDir);
@@ -136,7 +148,7 @@ async function runLatexmk(root: string, main: string, outDir: string, env: NodeJ
     rel(path.join(root, main)),
   ];
   const runOnce = (extra: string[]) => new Promise<{ code: number | null; text: string }>((resolve) => {
-    const child = spawn('latexmk', [...extra, ...args], { cwd, env: { ...texEnv(), ...env } });
+    const child = spawn('latexmk', [...extra, ...args], { cwd, env: { ...texEnv(), ...searchPaths(root, cwd), ...env } });
     let text = '';
     child.stdout.on('data', (d) => (text += d));
     child.stderr.on('data', (d) => (text += d));
