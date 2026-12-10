@@ -15,6 +15,7 @@ import { synctexForward, synctexBackward, synctexPages, gitLog, gitShow, buildDi
 import { addRecent, removeRecent, listRecent, listFolder, checkProjectDir } from './projects.ts';
 import { texRoutes } from './tex-routes.ts';
 import { missingFromPreamble } from './tex.ts';
+import { agentRoutes, agentWindowRoutes, withFileLock, type AgentDeps } from './agents.ts';
 import { gitStatus, gitFetch, gitCommit, gitPull, gitPush, gitAbortMerge, gitInit } from './git.ts';
 
 export type ServerOptions = {
@@ -32,6 +33,9 @@ export type ServerOptions = {
   idleExitS?: number;
   /** Require this value in an X-App-Token header on every request. */
   token?: string;
+  /** AI agents' secret for /mcp and the hook (Authorization: Bearer …), and the files holding it. */
+  agentToken?: string;
+  agentHeaderFiles?: { json: string; curl: string };
 };
 
 export type RunningServer = { port: number; url: string; close(): Promise<void>; root(): string };
@@ -115,6 +119,23 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     }, 15_000).unref();
   }
 
+  // AI agents: the MCP server and the Claude Code hook, with the agents' own secret (agents.ts).
+  let listeningPort = opts.port;
+  const agentDeps: AgentDeps = {
+    projects: async () => {
+      const recent = (await listRecent().catch(() => [])).filter((r) => r.exists).map((r) => r.path);
+      // The project opened last first (where a relative path most likely points), then the others.
+      return [...new Set([root, ...[...opened].reverse(), ...recent])];
+    },
+    openProject: async (dir) => { if (!opened.has(dir)) { opened.add(dir); await addRecent(dir).catch(() => {}); } },
+    mains: async (dir) => findMainCandidates(dir, await listTree(dir)),
+    compile: (dir, main) => compile(dir, main),
+    port: () => listeningPort,
+    token: opts.agentToken ?? null,
+    headerFiles: opts.agentHeaderFiles ?? null,
+  };
+  app.use(agentRoutes(agentDeps));
+
   // The desktop app gives its window a secret; anything else on this machine is refused.
   if (opts.token) {
     app.use((req, res, next) => {
@@ -144,6 +165,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     next();
   });
   const rootOf = (res: express.Response) => res.locals.root as string;
+  app.use('/api', agentWindowRoutes(agentDeps, rootOf));
 
   app.get('/api/ping', (_req, res) => { res.json({ ok: true }); });
 
@@ -200,16 +222,20 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const abs = resolveInRoot(root, req.query.path);
     if (typeof req.body !== 'string') throw new HttpError(400, 'body must be text/plain');
     const base = req.query.baseMtime !== undefined ? Number(req.query.baseMtime) : undefined;
-    if (base !== undefined && existsSync(abs)) {
-      const current = (await fs.stat(abs)).mtimeMs;
-      if (current !== base) {
-        res.status(409).json({ error: 'changed on disk', mtime: current });
-        return;
+    const body = req.body;
+    // One writer at a time per file: an agent's edit (agents.ts) never lands between this check and write.
+    await withFileLock(abs, async () => {
+      if (base !== undefined && existsSync(abs)) {
+        const current = (await fs.stat(abs)).mtimeMs;
+        if (current !== base) {
+          res.status(409).json({ error: 'changed on disk', mtime: current });
+          return;
+        }
       }
-    }
-    await fs.mkdir(path.dirname(abs), { recursive: true });
-    await fs.writeFile(abs, req.body, 'utf8');
-    res.json({ mtime: (await fs.stat(abs)).mtimeMs });
+      await fs.mkdir(path.dirname(abs), { recursive: true });
+      await fs.writeFile(abs, body, 'utf8');
+      res.json({ mtime: (await fs.stat(abs)).mtimeMs });
+    });
   }));
 
   app.post('/api/compile', wrap(async (req, res) => {
@@ -411,6 +437,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     await listen(0);
   }
   const port = (server.address() as AddressInfo).port;
+  listeningPort = port;
   return {
     port,
     url: `http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${port}`,

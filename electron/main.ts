@@ -244,6 +244,27 @@ async function confirmClose(win: BrowserWindow) {
 }
 
 /**
+ * AI agents' key for the MCP server (server/agents.ts): made once and kept, so projects set up for
+ * agents keep working across restarts. Stored, readable by the user only, as the headers agents send:
+ * JSON for .mcp.json's headersHelper, and lines for curl -H @file in the hook.
+ */
+function agentKey(): { token: string; files: { json: string; curl: string } } {
+  const dir = path.join(app.getPath('userData'), 'agents');
+  const keyFile = path.join(dir, 'key');
+  const files = { json: path.join(dir, 'headers.json'), curl: path.join(dir, 'headers.txt') };
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  let token = '';
+  try { token = fs.readFileSync(keyFile, 'utf8').trim(); } catch { /* first run */ }
+  if (!/^[0-9a-f]{48}$/.test(token)) {
+    token = crypto.randomBytes(24).toString('hex');
+    fs.writeFileSync(keyFile, token, { mode: 0o600 });
+  }
+  fs.writeFileSync(files.json, JSON.stringify({ Authorization: `Bearer ${token}` }), { mode: 0o600 });
+  fs.writeFileSync(files.curl, `Authorization: Bearer ${token}\n`, { mode: 0o600 });
+  return { token, files };
+}
+
+/**
  * A new window: on `project` (already opened on the server), else showing the project picker.
  * `main` and `file` pick its main file and the file it opens first.
  */
@@ -440,6 +461,7 @@ app.whenReady().then(async () => {
   // Under the app's data folder: the writable layer for packages installed from the app.
   await configureTex({ base: texBase(), userDir: path.join(userData, 'tex') });
   const token = crypto.randomBytes(24).toString('hex');
+  const agents = agentKey();
   try {
     server = await startServer({
       root: await firstProject(),
@@ -448,6 +470,8 @@ app.whenReady().then(async () => {
       portFallback: true,
       production: app.isPackaged || process.env.NODE_ENV === 'production',
       token,
+      agentToken: agents.token,
+      agentHeaderFiles: agents.files,
     });
   } catch (e) {
     dialog.showErrorBox("Mike's Quill", `The editor couldn't start:\n${(e as Error).message}`);

@@ -104,6 +104,18 @@
           <p class="setting-hint" id="set-tex-detail"></p>
           <button id="set-tex-manage" hidden>Manage TeX packages…</button>
         </section>
+        <section class="setting" id="set-agents">
+          <div class="setting-row">
+            <span>AI agents</span>
+            <span class="setting-value" id="set-agents-state"></span>
+          </div>
+          <p class="setting-hint" id="set-agents-hint">Let Claude Code and other agents edit and compile this project through the editor: their edits merge with yours and with each other's, show up live, and compiles know the review macros.</p>
+          <div class="setting-buttons">
+            <button id="set-agents-setup">Connect AI agents</button>
+            <button id="set-agents-remove" class="link" hidden>Disconnect</button>
+          </div>
+          <p class="setting-hint" id="set-agents-status" aria-live="polite"></p>
+        </section>
         <section class="setting" id="set-version">
           <div class="setting-row">
             <span>Version</span>

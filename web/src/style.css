@@ -1183,3 +1183,4 @@ body.zen .editor-pane { background: var(--panel); }
 .ctx-menu { position: fixed; z-index: 1000; min-width: 170px; padding: 4px; background: var(--panel); border: 1px solid var(--border-strong); border-radius: 6px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18); }
 .ctx-menu button { display: block; width: 100%; text-align: left; padding: 5px 10px; border: 0; border-radius: 4px; background: none; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
 .ctx-menu button:hover, .ctx-menu button:focus { background: var(--hover); outline: none; }
+.setting-buttons { display: flex; align-items: center; gap: 8px; margin-top: 6px; }

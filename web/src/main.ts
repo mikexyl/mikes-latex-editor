@@ -7,6 +7,7 @@ import { diffSaveName } from './diff-name.ts';
 import { initSettings } from './settings.ts';
 import { initTex, installMissingFor, installProviding, texStatus } from './tex.ts';
 import { initVersion } from './version.ts';
+import { initAgents } from './agents.ts';
 import { api, setProjectRoot, rememberWindowProject, rememberedWindowProject, ConflictError, type Project, type CompileResult, type Problem } from './api.ts';
 import { editorExtensions, createState, goToLine, setModes, supportsVisual, type Modes } from './editor.ts';
 import { ReviewPanel, type ReviewSource } from './review/panel.ts';
@@ -235,15 +236,25 @@ function save(f: OpenFile, opts: { force?: boolean } = {}): Promise<void> {
   f.saving = f.saving.then(async () => {
     if (!opts.force && !isDirty(f)) return;
     const doc = liveState(f).doc;
+    const base = f.mtime;
     try {
-      const { mtime } = await api.write(f.path, doc.toString(), opts.force ? undefined : f.mtime);
-      f.mtime = mtime;
-      f.savedDoc = doc;
+      const { mtime } = await api.write(f.path, doc.toString(), opts.force ? undefined : base);
+      // An agent's edit landed after this write and was merged meanwhile (agentChangedFile): it
+      // already recorded the newer file; don't step back to what this save wrote.
+      if (f.mtime === base) {
+        f.mtime = mtime;
+        f.savedDoc = doc;
+      }
       f.saveError = undefined;
       if (conflictPath === f.path) hideConflict();
       gitSaved();
       fileChannel.postMessage({ from: WINDOW_ID, root: project.root, path: f.path, content: doc.toString(), mtime });
     } catch (e) {
+      if (e instanceof ConflictError && f.mtime !== base) {
+        // The change on disk was an agent's edit, already merged here meanwhile: just save again.
+        scheduleAutosave();
+        return;
+      }
       if (e instanceof ConflictError) {
         f.saveError = 'it was changed on disk; choose Reload from disk or Keep my version in the bar at the top';
         showConflict(f);
@@ -283,6 +294,73 @@ fileChannel.onmessage = (ev: MessageEvent<FileSaved>) => {
 };
 // Leaving a window saves it now rather than at the next autosave, so the other window is current.
 window.addEventListener('blur', () => { if ([...open.values()].some(isDirty)) void saveAll(); });
+
+// ---------- AI agents working through the app (server/agents.ts) ----------
+type AgentEdit = { old_string: string; new_string: string; replace_all?: boolean };
+type AgentEvent =
+  | { type: 'file'; path: string; content: string; mtime: number; edits?: AgentEdit[]; agent: string }
+  | { type: 'compiled'; main: string; ok: boolean; agent: string };
+
+function listenToAgents() {
+  const events = new EventSource(`/api/events?root=${encodeURIComponent(project.root)}`);
+  events.onmessage = (m) => {
+    let ev: AgentEvent;
+    try { ev = JSON.parse(m.data) as AgentEvent; } catch { return; }
+    if (ev.type === 'file') void agentChangedFile(ev);
+    else if (ev.type === 'compiled' && ev.main === main) {
+      setStatus(`${ev.agent} compiled ${ev.main}${ev.ok ? '' : ' (with errors)'}.`, !ev.ok);
+      if (!compareRev) void showNormalPdf();
+    }
+  };
+}
+
+async function agentChangedFile(ev: Extract<AgentEvent, { type: 'file' }>) {
+  const verb = ev.edits ? 'edited' : 'wrote';
+  if (!project.tree.some((e) => e.path === ev.path)) {
+    try { project.tree = (await api.project()).tree; renderTree(); } catch { /* keep the old tree */ }
+  }
+  const f = open.get(ev.path);
+  if (f && f.mtime !== ev.mtime) {
+    if (!isDirty(f)) {
+      f.mtime = ev.mtime;
+      if (ev.content !== liveState(f).doc.toString()) replaceContent(f, ev.content);
+    } else if (ev.edits && applyAgentEdits(f, ev.edits)) {
+      // Your unsaved typing stays, with the agent's edit applied on top; the next autosave writes both.
+      f.mtime = ev.mtime;
+      f.savedDoc = liveState(f).toText(ev.content);
+      if (conflictPath === f.path) hideConflict(); // a save that just failed on this edit can go ahead now
+      f.saveError = undefined;
+      renderDirty();
+      scheduleAutosave();
+    } else {
+      showConflict(f); // the agent changed what you're changing: choose in the bar at the top
+    }
+  }
+  diskText.delete(ev.path);
+  setStatus(`${ev.agent} ${verb} ${ev.path}.`);
+}
+
+/** Apply an agent's text replacements to a file with unsaved edits; false (nothing changed) if one no longer fits. */
+function applyAgentEdits(f: OpenFile, edits: AgentEdit[]): boolean {
+  const count = (text: string, s: string) => (s ? text.split(s).length - 1 : 0);
+  let text = liveState(f).doc.toString();
+  for (const e of edits) {
+    const n = count(text, e.old_string);
+    if (n === 0 || (n > 1 && !e.replace_all)) return false;
+    text = e.replace_all ? text.split(e.old_string).join(e.new_string) : text.replace(e.old_string, () => e.new_string);
+  }
+  for (const e of edits) {
+    const live = f === current ? view : nested.get(f.path);
+    const doc = (live ? live.state : f.state).doc.toString();
+    const changes: { from: number; to: number; insert: string }[] = [];
+    for (let at = doc.indexOf(e.old_string); at >= 0; at = e.replace_all ? doc.indexOf(e.old_string, at + e.old_string.length) : -1) {
+      changes.push({ from: at, to: at + e.old_string.length, insert: e.new_string });
+    }
+    if (live) live.dispatch({ changes });
+    else f.state = f.state.update({ changes }).state;
+  }
+  return true;
+}
 
 /** Pick up edits made outside the editor (git, another editor) for files with no unsaved changes. */
 async function refreshFromDisk() {
@@ -1967,6 +2045,8 @@ async function start() {
   else if (store.get('sidebar-tab') === 'git') showSidebarTab('git');
   else gitPanel.saved(); // just the tab's count of changes
   if (first) await openFile(first);
+  listenToAgents();
+  initAgents();
   if (main) await saveAllAndCompile();
   else setStatus('No .tex file with \\documentclass found in this folder.', true);
 }
