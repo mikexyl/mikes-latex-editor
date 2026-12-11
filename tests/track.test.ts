@@ -1,7 +1,7 @@
 import { EditorState, EditorSelection } from '@codemirror/state';
 import { ensureSyntaxTree } from '@codemirror/language';
 import { latex } from '../web/src/visual/language.ts';
-import { trackChanges } from '../web/src/review/track.ts';
+import { trackChanges, fitRange } from '../web/src/review/track.ts';
 import { findReviewItems, resolveSpec, noteMacroFacet, setReviewAuthor } from '../web/src/review/model.ts';
 
 let notices: string[] = [];
@@ -140,6 +140,15 @@ check("another author's addition isn't extended", body(s), 'A \\added[id=JD]{new
 s = mk('A \\added[id=JD]{new} B', 'A \\added[id=JD]{ne'.length); s = type(s, 'w');
 check('typing inside an addition stays plain', body(s), 'A \\added[id=JD]{neww} B');
 check('author read back', findReviewItems(mk('A \\deleted[id=XL]{x} B')).map((i) => i.author).join(','), 'XL');
+// Comments on a selection that runs past its block (e.g. into a hidden \end{…} in visual mode) shrink to the block.
+{
+  const b = '\\begin{question}\nAsk this.\n\\end{question}\n\n\\begin{response}\nReply here.\n\\end{response}';
+  const st = mk(b);
+  const fit = (f: string, t: string) => { const r = fitRange(st, PRE.length + b.indexOf(f), PRE.length + b.indexOf(t) + t.length); return st.sliceDoc(r.from, r.to); };
+  check('fit: into \\end{question}', fit('Ask', '\\end{question}'), 'Ask this.');
+  check('fit: into the next env', fit('this', 'Reply'), 'this.');
+  check('fit: plain text untouched', fit('Reply', 'here.'), 'Reply here.');
+}
 setReviewAuthor('');
 console.log(fail ? `${fail} FAILED` : 'all passed');
 if (fail) process.exit(1);

@@ -89,12 +89,45 @@ export function unsafeRange(state: EditorState, from: number, to: number): strin
     from, to,
     enter(n) {
       if (bad) return false;
-      const partial = (n.from < from && from < n.to && n.to < to) || (from < n.from && n.from < to && to < n.to);
+      const partial = (n.from < from && from < n.to && n.to <= to) || (from <= n.from && n.from < to && to < n.to);
       if (partial && !ALLOW_PARTIAL.test(n.name)) bad = 'structure';
       if (n.name === 'TabularEnvironment' && n.from < from && to < n.to && /&|\\\\/.test(text)) bad = 'table';
     },
   });
   return bad;
+}
+
+/**
+ * Shrink a selection that runs past the block it starts in (into a hidden `\end{…}`, the next
+ * environment, or out of a brace group) back to where that block's text ends, trimming whitespace
+ * at both ends. Used for comments, which only need to mark a span, not cover all of it.
+ */
+export function fitRange(state: EditorState, from: number, to: number): { from: number; to: number } {
+  const isSpace = (p: number) => /\s/.test(state.sliceDoc(p, p + 1));
+  const trim = () => {
+    while (to > from && isSpace(to - 1)) to--;
+    while (from < to && isSpace(from)) from++;
+  };
+  trim();
+  for (let i = 0; i < 50 && to > from; i++) {
+    let cut = -1;
+    syntaxTree(state).iterate({
+      from, to,
+      enter(n) {
+        if (cut >= 0) return false;
+        if (ALLOW_PARTIAL.test(n.name)) return;
+        if (from <= n.from && n.from < to && to < n.to) cut = n.from; // starts inside the selection, ends after it
+        else if (n.from < from && from < n.to && n.to <= to) { // the selection starts inside it and runs past its end
+          const last = n.node.lastChild;
+          cut = last && /^(EndEnv|CloseBrace|CloseBracket)$/.test(last.name) && last.from > from ? last.from : n.to;
+        }
+      },
+    });
+    if (cut < 0 || cut >= to) break;
+    to = cut;
+    trim();
+  }
+  return { from, to };
 }
 
 type Change = { fromA: number; toA: number; fromB: number; text: string };

@@ -1,7 +1,7 @@
 import type { EditorView } from '@codemirror/view';
-import { EditorSelection } from '@codemirror/state';
+import { EditorSelection, type EditorState } from '@codemirror/state';
 import { ASK_MACRO, authorOpt, OUTLINE_MACRO, reviewAction, setReviewAuthor } from './model.ts';
-import { unsafeAt, unsafeRange, reviewNotice, REASONS } from './track.ts';
+import { fitRange, unsafeAt, unsafeRange, reviewNotice, REASONS } from './track.ts';
 
 export type CommentPrefs = {
   /** What the Comment button inserts: your note macro, or `changes`-package comments. */
@@ -23,9 +23,26 @@ export function setCommentPrefs(p: CommentPrefs, onChange?: (p: CommentPrefs) =>
 export const getCommentPrefs = () => prefs;
 
 const fail = (why: string) => {
-  reviewNotice((REASONS[why] ?? why).replace(/tracked|tracking/g, (w) => (w === 'tracked' ? 'commented' : 'commenting')));
+  reviewNotice((REASONS[why] ?? why).replace('That deletion', 'That selection').replace(/tracked|tracking/g, (w) => (w === 'tracked' ? 'commented' : 'commenting')));
   return true;
 };
+
+/**
+ * The span a comment, question or outline marks: the selection, shrunk to the block it starts in
+ * when it runs past it (easy in visual mode, where `\end{…}` lines are hidden). Returns the reason
+ * when no usable span is left.
+ */
+type Span = { from: number; to: number; empty: boolean };
+function annotationRange(state: EditorState): Span | string {
+  const r = state.selection.main;
+  if (r.empty) return unsafeAt(state, r.to) ?? { from: r.from, to: r.to, empty: true };
+  const why = unsafeRange(state, r.from, r.to);
+  if (!why) return { from: r.from, to: r.to, empty: false };
+  if (why !== 'structure' && why !== 'table') return why;
+  const f = fitRange(state, r.from, r.to);
+  if (f.to <= f.from) return why;
+  return unsafeRange(state, f.from, f.to) ?? { ...f, empty: false };
+}
 
 /**
  * Make sure your initials are set (asking once if not), then run `then`. Resolves to false if the
@@ -82,7 +99,7 @@ function askInitials(action = 'Add note'): Promise<string | null> {
  */
 export function addComment(view: EditorView): boolean {
   const { state } = view;
-  const r = state.selection.main;
+  let r: Span = state.selection.main;
 
   if (prefs.style === 'note') {
     if (!prefs.initials) {
@@ -97,8 +114,9 @@ export function addComment(view: EditorView): boolean {
     }
     // With a selection, the note says what it's about: \note[selected text]{XL}{…}. The text stays
     // in the paper (the macro prints it); `]` inside it needs braces around the whole argument.
-    const why = r.empty ? unsafeAt(state, r.to) : unsafeRange(state, r.from, r.to);
-    if (why) return fail(why);
+    const fit = annotationRange(state);
+    if (typeof fit === 'string') return fail(fit);
+    r = fit;
     const selected = state.sliceDoc(r.from, r.to);
     const quote = r.empty ? '' : `[${selected.includes(']') ? `{${selected}}` : selected}]`;
     const prefix = `\\${prefs.macro}${quote}{${prefs.initials}}{`;
@@ -113,8 +131,9 @@ export function addComment(view: EditorView): boolean {
     return true;
   }
 
-  const why = r.empty ? unsafeAt(state, r.head) : unsafeRange(state, r.from, r.to);
-  if (why) return fail(why);
+  const fit = annotationRange(state);
+  if (typeof fit === 'string') return fail(fit);
+  r = fit;
   const prefix = r.empty ? '\\comment{' : '\\highlight[comment={';
   const insert = r.empty ? `${prefix}}` : `${prefix}}]{${state.sliceDoc(r.from, r.to)}}`;
   view.dispatch({
@@ -134,7 +153,7 @@ export function addComment(view: EditorView): boolean {
  */
 export function addOutline(view: EditorView): boolean {
   const { state } = view;
-  const r = state.selection.main;
+  let r: Span = state.selection.main;
   if (!prefs.initials) {
     void askInitials('Add outline').then((answer) => {
       if (answer === null) { view.focus(); return; }
@@ -145,8 +164,9 @@ export function addOutline(view: EditorView): boolean {
     });
     return true;
   }
-  const why = r.empty ? unsafeAt(state, r.to) : unsafeRange(state, r.from, r.to);
-  if (why) return fail(why);
+  const fit = annotationRange(state);
+  if (typeof fit === 'string') return fail(fit);
+  r = fit;
   const selected = state.sliceDoc(r.from, r.to);
   const prefix = `\\${OUTLINE_MACRO}{${prefs.initials}}{`;
   view.dispatch({
@@ -167,10 +187,11 @@ export function addOutline(view: EditorView): boolean {
  */
 export function addQuestion(view: EditorView, asked = false): boolean {
   const { state } = view;
-  const r = state.selection.main;
+  let r: Span = state.selection.main;
   if (!prefs.initials && !asked) { void withInitials('Ask', () => addQuestion(view, true)).then(() => view.focus()); return true; }
-  const why = r.empty ? unsafeAt(state, r.to) : unsafeRange(state, r.from, r.to);
-  if (why) return fail(why);
+  const fit = annotationRange(state);
+  if (typeof fit === 'string') return fail(fit);
+  r = fit;
   const selected = state.sliceDoc(r.from, r.to);
   const quote = r.empty ? '' : `[${selected.includes(']') ? `{${selected}}` : selected}]`;
   const prefix = `\\${ASK_MACRO}${quote}{${prefs.initials}}{`;
