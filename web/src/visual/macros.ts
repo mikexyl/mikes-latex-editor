@@ -33,8 +33,23 @@ function readGroup(text: string, open: number): { body: string; end: number } | 
 }
 
 export function collectMacros(text: string): Macros {
-  const src = text.replace(/(^|[^\\])%.*$/gm, '$1'); // drop comments
+  let src = text.replace(/(^|[^\\])%.*$/gm, '$1'); // drop comments
+  // Definitions for PDF bookmarks only (hyperref), e.g. \def\QuestionRevA#1{R1.#1}: not what prints.
+  for (let i = src.indexOf('\\pdfstringdefDisableCommands'); i >= 0; i = src.indexOf('\\pdfstringdefDisableCommands', i + 1)) {
+    let j = i + 28;
+    while (/\s/.test(src[j] ?? '')) j++;
+    const g = readGroup(src, j);
+    if (g) src = src.slice(0, i) + src.slice(g.end);
+  }
   const macros: Macros = {};
+  // kvoptions string options of a package: \DeclareStringOption[Mulberry]{revAEcol} with
+  // prefix=pbyp@ defines \pbyp@revAEcol as Mulberry (unless the document passes the option).
+  const prefix = /\\SetupKeyvalOptions\s*\{[^}]*prefix\s*=\s*([A-Za-z@]+)/.exec(src)?.[1];
+  if (prefix) {
+    for (const m of src.matchAll(/\\DeclareStringOption\s*(?:\[([^\]]*)\])?\s*\{([A-Za-z]+)\}/g)) {
+      macros[`\\${prefix}${m[2]}`] = m[1] ?? '';
+    }
+  }
   const patterns: [RegExp, (m: RegExpExecArray, body: string) => void][] = [
     [/\\(?:re|provide)?newcommand\*?\s*\{?\s*(\\[A-Za-z@]+)\s*\}?\s*(?:\[\d\])?\s*(?:\[[^\]]*\])?\s*(?=\{)/g,
       (m, body) => { macros[m[1]] = body; }],

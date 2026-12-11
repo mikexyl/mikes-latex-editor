@@ -356,6 +356,23 @@ button.link:hover { color: var(--text); text-decoration: underline; }
   cursor: text;
 }
 .vc-chip-ref { background: var(--ref-bg); border-color: var(--ref-border); color: var(--ref-text); }
+/* Colors from \textcolor and macros (xcolor names); lightened in the dark theme to stay readable. */
+.vc-color { color: var(--tc); }
+:root[data-theme="dark"] .vc-color { color: color-mix(in srgb, var(--tc) 62%, white); }
+.vc-size-tiny { font-size: 0.6em; } .vc-size-scriptsize { font-size: 0.7em; } .vc-size-footnotesize { font-size: 0.8em; }
+.vc-size-small { font-size: 0.9em; } .vc-size-large { font-size: 1.2em; } .vc-size-Large { font-size: 1.4em; }
+.vc-size-LARGE { font-size: 1.6em; } .vc-size-huge { font-size: 1.8em; } .vc-size-Huge { font-size: 2em; }
+.vc-chip-toc { background: transparent; border-color: var(--border); color: var(--muted); font-size: 11px; }
+
+/* pbyp point-by-point responses: reviewer comments in a tinted box, then the response. */
+.cm-visual .vc-env-question { background: color-mix(in srgb, #006eb8 6%, transparent); border-left: 3px solid color-mix(in srgb, #006eb8 55%, transparent); padding-left: 12px; padding-right: 10px; }
+.vc-question-head {
+  background: color-mix(in srgb, #006eb8 6%, transparent); border-left: 3px solid color-mix(in srgb, #006eb8 55%, transparent);
+  padding: 10px 10px 4px 12px; font-weight: 700; display: flex; align-items: baseline; gap: 10px;
+}
+.vc-question-title { font: 500 12px/1.4 var(--sans); color: var(--muted); }
+.vc-response-head { font-weight: 700; padding: 8px 0 2px; }
+.cm-visual .vc-env-revised { background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); padding-left: 14px; padding-right: 14px; margin: 0 5mm; }
 .vc-chip-label { background: transparent; border-color: transparent; color: var(--muted); font-size: 11px; }
 .vc-chip-file { background: var(--file-bg); border-color: var(--file-border); color: var(--file-text); }
 .vc-chip-footnote { background: transparent; border-style: dashed; color: var(--muted); font-size: 11px; }

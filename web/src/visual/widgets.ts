@@ -6,6 +6,7 @@ import { renderMath, type Macros } from './math.ts';
 import { equationLabels } from './eq-labels.ts';
 import { itemAt, resolveSpec, type ReviewKind } from '../review/model.ts';
 import { withRoot } from '../api.ts';
+import type { Run } from './rich.ts';
 
 // Served as-is by our server (server/index.ts), not through Vite.
 pdfjs.GlobalWorkerOptions.workerSrc = '/vendor/pdf.worker.min.mjs';
@@ -95,6 +96,70 @@ export class EnvLineWidget extends WidgetType {
   toDOM() {
     if (this.kind === 'hidden') return el('div', 'vc-hidden-line');
     const d = el('div', `vc-env-${this.kind}`, this.label);
+    if (this.tag) d.append(el('span', 'vc-env-tag', this.tag));
+    return d;
+  }
+  ignoreEvent() { return false; }
+}
+
+/** Styled text runs (see rich.ts) as spans. */
+function runsDOM(target: HTMLElement, runs: Run[]) {
+  for (const r of runs) {
+    const s = el('span', 'vc-rich', r.text);
+    if (r.bold) s.classList.add('vc-fmt-bold');
+    if (r.italic) s.classList.add('vc-fmt-italic');
+    if (r.tt) s.classList.add('vc-fmt-tt');
+    if (r.sc) s.classList.add('vc-fmt-sc');
+    if (r.underline) s.classList.add('vc-fmt-underline');
+    if (r.color) { s.classList.add('vc-color'); s.style.setProperty('--tc', r.color); }
+    target.append(s);
+  }
+}
+
+/** A macro shown as what it prints, e.g. \TODO as a bold red "[TODO]". */
+export class RichWidget extends WidgetType {
+  readonly key: string;
+  constructor(readonly runs: Run[], readonly source = '') { super(); this.key = JSON.stringify(runs); }
+  eq(o: RichWidget) { return o.key === this.key && o.source === this.source; }
+  toDOM() {
+    const span = el('span', 'vc-macro-rich');
+    runsDOM(span, this.runs);
+    if (this.source) span.title = this.source;
+    return span;
+  }
+  ignoreEvent() { return false; }
+}
+
+/**
+ * The \begin line of a reviewer comment (pbyp's question environment): its number as the PDF
+ * prints it, e.g. a colored "R2.M1", then the short title the table of contents uses.
+ */
+export class QuestionHeadWidget extends WidgetType {
+  readonly key: string;
+  constructor(readonly runs: Run[] | null, readonly fallback: string, readonly title: string, readonly tag: string) {
+    super();
+    this.key = JSON.stringify([runs, fallback, title, tag]);
+  }
+  eq(o: QuestionHeadWidget) { return o.key === this.key; }
+  toDOM() {
+    const d = el('div', 'vc-question-head');
+    const num = el('span', 'vc-question-num');
+    if (this.runs) runsDOM(num, this.runs);
+    else num.textContent = this.fallback;
+    d.append(num);
+    if (this.title) d.append(el('span', 'vc-question-title', this.title));
+    if (this.tag) d.append(el('span', 'vc-env-tag', this.tag));
+    return d;
+  }
+  ignoreEvent() { return false; }
+}
+
+/** A line of its own with a label, e.g. "Response" for \begin{response}. */
+export class LabelLineWidget extends WidgetType {
+  constructor(readonly text: string, readonly cls: string, readonly tag = '') { super(); }
+  eq(o: LabelLineWidget) { return o.text === this.text && o.cls === this.cls && o.tag === this.tag; }
+  toDOM() {
+    const d = el('div', this.cls, this.text);
     if (this.tag) d.append(el('span', 'vc-env-tag', this.tag));
     return d;
   }

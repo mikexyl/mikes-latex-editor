@@ -2,14 +2,17 @@
 // The document text is never changed; constructs are hidden, styled, or replaced by widgets, and
 // shown as source again whenever the selection touches them.
 import { EditorState, StateField, StateEffect, type Range, type Extension } from '@codemirror/state';
-import { Decoration, type DecorationSet, EditorView, ViewPlugin } from '@codemirror/view';
+import { Decoration, type DecorationSet, EditorView, ViewPlugin, type WidgetType } from '@codemirror/view';
 import { syntaxTree, ensureSyntaxTree } from '@codemirror/language';
 import type { SyntaxNode, Tree } from '@lezer/common';
 import { macrosFor } from './math.ts';
 import {
   TextWidget, ChipWidget, MathWidget, ItemWidget, EnvLineWidget, PreambleWidget, TitleWidget, GraphicsWidget,
-  CommentWidget, ReviewActionsWidget, CommentFoldWidget, type TitleAuthor, type TitleExtra,
+  CommentWidget, ReviewActionsWidget, CommentFoldWidget, RichWidget, QuestionHeadWidget, LabelLineWidget,
+  type TitleAuthor, type TitleExtra,
 } from './widgets.ts';
+import { argCount, expandCall, expandTex, richRuns, runsText, styled, xcolor, type Run } from './rich.ts';
+import type { Macros } from './macros.ts';
 import { groupEnd, parseTabular, TableWidget, textMacro } from './table.ts';
 import { IncludeWidget } from './includes.ts';
 import { TikzWidget, tikzContextKey } from './tikz.ts';
@@ -101,6 +104,9 @@ const SYMBOLS: Record<string, string> = {
   '\\relax': '', '\\smallskip': '', '\\medskip': '', '\\bigskip': '', '\\protect': '',
   '\\IEEEpeerreviewmaketitle': '', '\\IEEEoverridecommandlockouts': '', '\\par': '',
   '\\IEEEdisplaynontitleabstractindextext': '', '\\IEEEpubidadjcol': '',
+  // Font sizes for a whole float or block (\begin{table}\centering\scriptsize): visual mode keeps one size.
+  '\\tiny': '', '\\scriptsize': '', '\\footnotesize': '', '\\small': '', '\\normalsize': '',
+  '\\FloatBarrier': '',
 };
 const BULLETS = ['•', '◦', '▪', '•'];
 
@@ -317,6 +323,44 @@ export function enterNewParagraph(view: EditorView): boolean {
   return true;
 }
 
+// ---------- point-by-point responses (the pbyp package) ----------
+// \begin{question}[Short title]{\QuestionRevB{M1}}\label{R2:M1} ... \end{question}, then
+// \begin{response} ... \end{response}; \begin{revised} boxes quote the revised manuscript.
+const PBYP_ENVS = new Set(['question', 'response', 'revised', 'questionbox']);
+
+/** Rich runs for TeX with the project's macros expanded, or null. */
+function richOf(tex: string, macros: Macros): Run[] | null {
+  const expanded = expandTex(tex, macros);
+  return expanded === null ? null : richRuns(expanded);
+}
+
+const questionNames = new WeakMap<object, { key: string; names: Map<string, string> }>();
+/** Labels of reviewer comments and the number they print as, e.g. R2:M1 -> "R2.M1" (for \cref chips). */
+function questionLabels(state: EditorState, macros: { key: string; macros: Macros }): Map<string, string> {
+  const hit = questionNames.get(state.doc);
+  if (hit && hit.key === macros.key) return hit.names;
+  const names = new Map<string, string>();
+  const text = state.doc.toString();
+  const re = /\\begin\s*\{question\}\s*(?:\[[^\]]*\])?\s*\{((?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*)\}\s*\\label\s*\{([^}]*)\}/g;
+  for (const m of text.matchAll(re)) {
+    const runs = richOf(m[1], macros.macros);
+    names.set(m[2].trim(), runs ? runsText(runs) : m[1].trim());
+  }
+  questionNames.set(state.doc, { key: macros.key, names });
+  return names;
+}
+
+/** Font switches at the start of a group, {\Large\bfseries ...}, and the classes they give. */
+const GROUP_SWITCH = /^(?:\s*\\(bfseries|bf|itshape|it|em|slshape|scshape|ttfamily|sffamily|upshape|normalfont|tiny|scriptsize|footnotesize|small|normalsize|large|Large|LARGE|huge|Huge)(?![A-Za-z@]))+\s*/;
+const SWITCH_CLASS: Record<string, string> = {
+  bfseries: 'vc-fmt-bold', bf: 'vc-fmt-bold', itshape: 'vc-fmt-italic', it: 'vc-fmt-italic', em: 'vc-fmt-italic',
+  slshape: 'vc-fmt-italic', scshape: 'vc-fmt-sc', ttfamily: 'vc-fmt-tt', sffamily: 'vc-fmt-sf',
+  tiny: 'vc-size-tiny', scriptsize: 'vc-size-scriptsize', footnotesize: 'vc-size-footnotesize', small: 'vc-size-small',
+  large: 'vc-size-large', Large: 'vc-size-Large', LARGE: 'vc-size-LARGE', huge: 'vc-size-huge', Huge: 'vc-size-Huge',
+};
+/** Environments where \\ separates rows, so it stays visible. */
+const ROW_ENVS = /^(tabular\*?|tabularx|longtable|array|align\*?|alignat\*?|eqnarray\*?|gather\*?|multline\*?|split|[pbBvV]?matrix|cases|IEEEeqnarray\*?)$/;
+
 type Built = { atomic: DecorationSet; marks: DecorationSet };
 
 function build(state: EditorState, tree: Tree, reveal = true): Built {
@@ -385,12 +429,12 @@ function build(state: EditorState, tree: Tree, reveal = true): Built {
   };
 
   /** Like replaceLines for a \begin line, but also allows a trailing \label{..} (shown as a tag). */
-  const replaceBeginLine = (begin: SyntaxNode, widget: (tag: string) => EnvLineWidget) => {
+  const replaceBeginLine = (begin: SyntaxNode, widget: (tag: string) => WidgetType) => {
     const line = doc.lineAt(begin.from);
     const endLine = doc.lineAt(begin.to);
     if (state.sliceDoc(line.from, begin.from).trim() || touchesLines(begin.from, begin.to)) return false;
     const rest = state.sliceDoc(begin.to, endLine.to);
-    const m = /^\s*(?:\\label\s*\{([^}]*)\})?\s*(?:%.*)?$/.exec(rest);
+    const m = /^\s*(?:\\(?:centering|tiny|scriptsize|footnotesize|small|normalsize)(?![A-Za-z])\s*)*(?:\\label\s*\{([^}]*)\})?\s*(?:%.*)?$/.exec(rest);
     if (!m) return false;
     atomic.push(Decoration.replace({ widget: widget(m[1] ? `#${m[1]}` : ''), block: true }).range(line.from, endLine.to));
     return true;
@@ -409,7 +453,11 @@ function build(state: EditorState, tree: Tree, reveal = true): Built {
 
   /** Replace a simple tabular with a rendered table; false if it can't be parsed (source stays). */
   const renderTable = (node: SyntaxNode, begin: SyntaxNode, end: SyntaxNode) => {
-    if (!aloneOnLines(state, node) || touchesLines(node.from, node.to)) return false;
+    // `\end{tabular}}` closing a \resizebox (hidden by unwrapArg) counts as alone on its line.
+    const rest = state.sliceDoc(node.to, doc.lineAt(node.to).to);
+    const closer = /^\s*\}\s*(?:%.*)?$/.test(rest) && unwrappedClose.has(node.to + rest.indexOf('}'))
+      && !state.sliceDoc(doc.lineAt(node.from).from, node.from).trim();
+    if ((!aloneOnLines(state, node) && !closer) || touchesLines(node.from, node.to)) return false;
     // The column spec is the last {..} group right after \begin{tabular} (tabularx and tabular* have a width first).
     const head = state.sliceDoc(begin.from, begin.to).match(/^\\begin\s*\{[^}]*\}/)![0].length;
     const after = state.sliceDoc(begin.from + head, Math.min(end.from, begin.from + 400));
@@ -489,6 +537,21 @@ function build(state: EditorState, tree: Tree, reveal = true): Built {
       if (!maketitleSeen && titleContentAt < 0 && name.endsWith('Environment') && envNameOf(node, state) === 'teaserfigure') {
         titleContentAt = node.from;
       }
+      // TeX ligatures in prose: -- and --- are dashes, `` and '' are curly quotes.
+      if (name === 'Normal') {
+        const parent = node.parent?.name;
+        if (parent !== 'Text' && parent !== 'LongArg') return false;
+        if (node.parent?.parent?.parent?.name === 'TextTeletypeCommand') return false; // \texttt{--flag}
+        const text = state.sliceDoc(node.from, node.to);
+        for (const m of text.matchAll(/---|--|``|''/g)) {
+          const from = node.from + m.index!;
+          const to = from + m[0].length;
+          if (touches(from, to)) continue;
+          const glyph = m[0] === '---' ? '—' : m[0] === '--' ? '–' : m[0] === '``' ? '“' : '”';
+          atomic.push(Decoration.replace({ widget: new TextWidget(glyph, 'vc-symbol') }).range(from, to));
+        }
+        return false;
+      }
       if (name === 'Comment') {
         if (node.to > node.from) marks.push(Decoration.mark({ class: 'vc-comment' }).range(node.from, node.to));
         return false;
@@ -553,13 +616,33 @@ function build(state: EditorState, tree: Tree, reveal = true): Built {
           }).range(doc.lineAt(span.from).from, doc.lineAt(span.to).to));
           return false;
         }
+        if (PBYP_ENVS.has(env)) {
+          addLineClass(begin.to, end.from, `vc-env-${env}`);
+          if (env === 'question') {
+            const arg = begin.getChild('TextArgument');
+            const tex = argText(arg);
+            const runs = richOf(tex, macros.macros);
+            const title = plainText(argText(begin.getChild('OptionalArgument')), ' ');
+            replaceBeginLine(begin, (tag) => new QuestionHeadWidget(runs, plainText(tex), title, tag));
+          } else if (env === 'response') {
+            replaceBeginLine(begin, (tag) => new LabelLineWidget('Response', 'vc-response-head', tag));
+          } else replaceBeginLine(begin, () => new EnvLineWidget('hidden'));
+          replaceLines(end, new EnvLineWidget('hidden'));
+          return;
+        }
         if (env in ENV_LABELS) {
           const label = ENV_LABELS[env];
           const opt = begin.getChild('OptionalArgument');
           let extra = '';
           if (LABEL_FROM_ARG.has(env)) extra = `: ${plainText(argText(begin.getChild('TextArgument')))}`;
           else if (opt && label && !/^(figure|table|algorithm|thebibliography)$/.test(env)) extra = ` (${plainText(argText(opt))})`;
-          replaceBeginLine(begin, label ? (tag) => new EnvLineWidget('begin', label + extra, tag) : () => new EnvLineWidget('hidden'));
+          if (!replaceBeginLine(begin, label ? (tag) => new EnvLineWidget('begin', label + extra, tag) : () => new EnvLineWidget('hidden'))) {
+            // \begin{figure}[h]\centering\includegraphics{..} on one line: hide the part before the content.
+            const line = doc.lineAt(begin.from);
+            const lead = /^\s*(?:\\(?:centering|tiny|scriptsize|footnotesize|small|normalsize)(?![A-Za-z])\s*)*/.exec(state.sliceDoc(begin.to, line.to))![0];
+            if (!state.sliceDoc(line.from, begin.from).trim() && begin.to + lead.length < line.to && doc.lineAt(begin.to).number === line.number
+              && !touches(begin.from, begin.to + lead.length)) hide(begin.from, begin.to + lead.length);
+          }
           replaceLines(end, label ? new EnvLineWidget('end') : new EnvLineWidget('hidden'));
         }
         return;
@@ -580,6 +663,49 @@ function build(state: EditorState, tree: Tree, reveal = true): Built {
         atomic.push(Decoration.replace({ widget: new ItemWidget(marker, !!opt) }).range(from, node.to));
         addLineClass(node.from, node.from, 'vc-item-line');
         return false;
+      }
+
+      // {\Large\bfseries Title}: hide the braces and switches, style the text.
+      if (name === 'Group') {
+        const open = node.getChild('OpenBrace');
+        const close = node.getChild('CloseBrace');
+        if (!open || !close) return;
+        const m = GROUP_SWITCH.exec(state.sliceDoc(open.to, close.from));
+        if (!m) return;
+        const classes = [...m[0].matchAll(/\\([A-Za-z]+)/g)].map((s) => SWITCH_CLASS[s[1]]).filter(Boolean);
+        const start = open.to + m[0].length;
+        if (classes.length && close.from > start) marks.push(Decoration.mark({ class: classes.join(' '), inclusive: true }).range(start, close.from));
+        if (!touches(node.from, node.to)) {
+          hide(node.from, start);
+          hide(close.from, close.to);
+          skipUntil = Math.max(skipUntil, start); // the switches themselves are hidden already
+        }
+        return;
+      }
+      // A line break at the end of a line (\\ or \\[0.4em]): the line ends there anyway.
+      if (name === 'LineBreak') {
+        const rest = state.sliceDoc(node.to, doc.lineAt(node.to).to);
+        if (/^\s*(?:%.*)?$/.test(rest) && !touches(node.from, node.to)) {
+          let rows = false;
+          for (let p = node.parent; p && !rows; p = p.parent) {
+            if (p.name === 'TabularEnvironment') rows = true;
+            else if (p.type.is('$Environment')) rows = ROW_ENVS.test(envNameOf(p, state) ?? '');
+          }
+          if (!rows) hide(node.from, node.to);
+        }
+        return false;
+      }
+      if (name === 'TextColorCommand') {
+        const spec = node.getChild('ShortTextArgument');
+        const arg = node.getChild('TextArgument');
+        const content = arg?.getChild('LongArg');
+        const color = xcolor(argText(spec));
+        if (!spec || !arg || !content || !color) return;
+        if (content.to > content.from) {
+          marks.push(Decoration.mark({ class: 'vc-color', attributes: { style: `--tc: ${color}` }, inclusive: true }).range(content.from, content.to));
+        }
+        hideAroundArg(node, arg);
+        return;
       }
 
       // ---- headings & formatting ----
@@ -665,6 +791,12 @@ function build(state: EditorState, tree: Tree, reveal = true): Built {
       if (name === 'Ref') {
         const cmd = state.sliceDoc(node.from, node.firstChild?.to ?? node.from);
         const label = argText(node.getChild('RefArgument'));
+        // References to reviewer comments read as their numbers: \cref{R2:M1} -> R2.M1.
+        const keys = label.split(',').map((k) => k.trim()).filter(Boolean);
+        const names = questionLabels(state, macros);
+        if (keys.length && keys.every((k) => names.has(k))) {
+          return chip('ref', keys.map((k) => names.get(k)).join(', '), state.sliceDoc(node.from, node.to));
+        }
         return chip('ref', cmd.startsWith('\\eqref') ? `(${label})` : `→ ${label}`, cmd);
       }
       if (name === 'Label') return chip('label', `#${argText(node.getChild('LabelArgument'))}`, 'label');
@@ -752,6 +884,30 @@ function build(state: EditorState, tree: Tree, reveal = true): Built {
         const args = node.getChildren('TextArgument');
         const brace = (a: SyntaxNode, which: 'OpenBrace' | 'CloseBrace') => a.getChild(which);
 
+        // Your own macros that format text, as the PDF prints them: \TODO defined as
+        // \textcolor{red}{\textbf{[TODO]}}\xspace, pbyp's \revAE or \QuestionRevB{M1}.
+        {
+          const body = macros.macros[`\\${cmd}`];
+          const n = body === undefined ? -1 : argCount(body);
+          const used = args.slice(0, Math.max(n, 0));
+          const contiguous = used.every((a, k) => a.from === (k ? used[k - 1].to : ctrl.to));
+          const short = used.every((a) => a.to - a.from <= 42 && !state.sliceDoc(a.from, a.to).includes('\n'));
+          if (n >= 0 && used.length === n && contiguous && short) {
+            const tex = expandCall(cmd, used.map((a) => argText(a)), macros.macros);
+            const runs = tex === null ? null : richRuns(tex);
+            if (runs && (styled(runs) || n > 0)) {
+              const to = n ? used[n - 1].to : ctrl.to;
+              if (!touches(ctrl.from, to)) {
+                atomic.push(Decoration.replace({ widget: new RichWidget(runs, state.sliceDoc(ctrl.from, to)) }).range(ctrl.from, to));
+              }
+              return false;
+            }
+          }
+        }
+        if (cmd === 'tableofcontents' && !args.length) {
+          if (!touches(ctrl.from, ctrl.to)) atomic.push(Decoration.replace({ widget: new ChipWidget('toc', 'Table of contents') }).range(ctrl.from, ctrl.to));
+          return false;
+        }
         // Your own text macros, e.g. \newcommand{\method}{BBS}: \method{} reads "BBS".
         const empty = args.length === 1 && state.sliceDoc(args[0].from, args[0].to).replace(/\s/g, '') === '{}';
         if (!args.length || empty) {
@@ -820,8 +976,8 @@ function build(state: EditorState, tree: Tree, reveal = true): Built {
           }
           return false;
         }
-        if (cmd === 'appendices' && !args.length) {
-          if (aloneOnLines(state, node)) replaceLines(node, new EnvLineWidget('begin', 'Appendices'));
+        if ((cmd === 'appendices' || cmd === 'appendix') && !args.length) {
+          if (aloneOnLines(state, node)) replaceLines(node, new EnvLineWidget('begin', cmd === 'appendix' ? 'Appendix' : 'Appendices'));
           return false;
         }
         if (TITLE_CONTENT.has(cmd) && args.length === 1) {
@@ -833,6 +989,11 @@ function build(state: EditorState, tree: Tree, reveal = true): Built {
           if (!maketitleSeen && titleContentAt < 0) titleContentAt = node.from;
           unwrapArg(node, args[0]);
           return; // the content renders as usual
+        }
+        // \resizebox{\linewidth}{!}{ <table> }: show the content.
+        if ((cmd === 'resizebox' || cmd === 'scalebox') && args.length >= 2) {
+          unwrapArg(node, args[args.length - 1]);
+          return;
         }
         if (cmd in HIDE_WITH_ARG && args.length) {
           if (!touches(node.from, node.to)) atomic.push(Decoration.replace({ widget: new TextWidget(HIDE_WITH_ARG[cmd]) }).range(node.from, node.to));
@@ -849,11 +1010,13 @@ function build(state: EditorState, tree: Tree, reveal = true): Built {
           }
           return false;
         }
-        if (ctrl.nextSibling) return; // other commands with arguments: leave as source
+        // \ldots{}: an empty group only ends the command name.
+        const symTo = empty ? args[0].to : ctrl.to;
+        if (ctrl.nextSibling && !empty) return; // other commands with arguments: leave as source
         const text = state.sliceDoc(ctrl.from, ctrl.to);
         const sym = SYMBOLS[text];
-        if (sym !== undefined && !touches(ctrl.from, ctrl.to)) {
-          atomic.push(Decoration.replace({ widget: new TextWidget(sym, 'vc-symbol') }).range(ctrl.from, ctrl.to));
+        if (sym !== undefined && !touches(ctrl.from, symTo)) {
+          atomic.push(Decoration.replace({ widget: new TextWidget(sym, 'vc-symbol') }).range(ctrl.from, symTo));
         }
         return;
       }
