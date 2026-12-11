@@ -231,9 +231,12 @@ function gitSaved() {
   gitSaveTimer = window.setTimeout(() => gitPanel.saved(), 800);
 }
 
-/** Saves one file. Saves of the same file are serialized so mtimes stay consistent. */
+/**
+ * Saves one file. Saves of the same file are serialized so mtimes stay consistent. A failed save
+ * must not stop later ones (after Reload from disk or Keep my version), so the chain never stays rejected.
+ */
 function save(f: OpenFile, opts: { force?: boolean } = {}): Promise<void> {
-  f.saving = f.saving.then(async () => {
+  f.saving = f.saving.catch(() => {}).then(async () => {
     if (!opts.force && !isDirty(f)) return;
     const doc = liveState(f).doc;
     const base = f.mtime;
